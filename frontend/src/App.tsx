@@ -173,7 +173,7 @@ function Login({ error }: { error: string | null }) {
       <section className="login-hero">
         <div className="login-hero-brand">
           <BrandMark />
-          <span>PR Reviewer</span>
+          <span>AI PR - REVIEWER</span>
         </div>
 
         <div className="login-hero-copy">
@@ -275,7 +275,7 @@ export default function App() {
         <div className="sidebar-brand">
           <a className="brand" href="#/">
             <BrandMark />
-            <span>PR Reviewer</span>
+            <span>AI PR - REVIEWER</span>
           </a>
           <span className="sidebar-sub">Automated code review</span>
         </div>

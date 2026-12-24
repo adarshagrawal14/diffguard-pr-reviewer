@@ -1,72 +1,71 @@
-# PR Reviewer
+# AI PR - REVIEWER
 
-A GitHub App that reviews pull requests with an LLM. When a pull request is opened or updated, it reads the diff,
-asks Claude for findings, checks every finding against the diff, and posts them as **inline review comments** on
-the exact lines. A dashboard shows every review, its comments, cost in tokens, and trends.
+An AI-powered GitHub App and developer workspace for automated pull request code reviews, built with **Google Gemini** (`gemini-2.5-flash` by default). When a pull request is opened or updated, it reads the diff, asks Gemini for structured findings, validates every finding against the real diff, and posts **inline review comments** with one-click code suggestions on the exact lines.
 
-**Stack:** Node 22 + TypeScript (Express, Octokit) · MongoDB · Anthropic API · React + TypeScript (Vite, client-side rendered) · Docker Compose · GitHub Actions
+Sign in with **GitHub OAuth** to access a private, per-account dashboard featuring **Overview analytics**, **Reviews history**, **AI Studio**, and **AI Review Lab**.
 
-Setup for a real GitHub App: [SETUP.md](docs/SETUP.md).
+**Stack:** Node 22 + TypeScript (Express, Octokit, Mongoose) · Google Gemini API (native `fetch`, zero extra SDK deps) · GitHub OAuth · MongoDB / Atlas · React + TypeScript (Vite, hash-routed SPA) · Docker Compose
 
-New here? Follow the [setup walkthrough](docs/SETUP.md), which covers demo mode, GitHub App setup, cost controls,
-and the first review.
+New here? Follow the [setup walkthrough](docs/SETUP.md), which covers demo mode, MongoDB Atlas, GitHub App + OAuth setup, Gemini API keys, cost controls, and your first review.
 
-## See it in 2 minutes (no accounts needed)
+## Try it in 2 minutes (Demo Mode, no accounts needed)
 
-Demo mode runs the real backend with fake reviews, so you can explore the dashboard without a GitHub App, an Anthropic
-key or MongoDB:
+Demo mode runs the real backend API on top of an in-memory store seeded with 40 deterministic reviews and realistic mock AI responses — no GitHub App, Gemini API key, or MongoDB required:
 
 ```bash
 npm run install:all
-npm run demo            # terminal 1: backend with 40 fake reviews on :3001
+npm run demo            # terminal 1: demo backend on :3001
 npm run dev:frontend    # terminal 2: dashboard on http://localhost:5173
-# sign in with the token printed by the demo: demo-token-1234567890
+# Click "Connect with GitHub" to sign in immediately as @adarsh
 ```
 
-## Screenshots
+## Key Features
 
-Taken from demo mode (fake data).
+### Automated GitHub PR Reviews
+- **Inline diff comments** via forced Gemini `submit_review` function calling (`critical`, `warning`, `suggestion`).
+- **One-click suggested fixes**: findings can attach `suggestionCode` posted as native GitHub ```` ```suggestion ```` blocks and shown with a **Copy fix** button in the dashboard.
+- **Automatic risk scoring & highlights**: every review produces a `low` / `medium` / `high` risk level, a one-line risk reason, and key change bullets.
+- **Strict validation & deduplication**: drops malformed or off-diff lines (preventing GitHub `422` rejections), enforces `minSeverity` and `maxComments`, and fingerprints comments so repeated pushes do not re-post the same finding.
+- **Cost & trigger gates**: skips bots, drafts (unless enabled), `no-ai-review` labels, lockfiles/binaries/generated files, and enforces `ALLOWED_AUTHORS`, `REQUIRE_LABEL`, and `MAX_DIFF_CHARS` before calling Gemini.
 
-|                              Overview (light)                              |                             Overview (dark)                              |
-| :------------------------------------------------------------------------: | :----------------------------------------------------------------------: |
-| ![Overview in light mode](docs/images/overview-light.png "Overview, light") | ![Overview in dark mode](docs/images/overview-dark.png "Overview, dark") |
+### GitHub OAuth & Per-Account Workspace
+- **No shared dashboard token**: users connect their GitHub account via OAuth (`HttpOnly; SameSite=Lax` HMAC-SHA256 signed session cookie with CSRF `state` validation).
+- **Isolated data per account**: stats, review lists, details, AI briefs, release notes, and chat endpoints are scoped strictly to reviews where `owner` or `author` matches the signed-in GitHub login (case-insensitive).
+- **Split-screen sign-in & sidebar UI**: emerald-slate light/dark themes, persistent left sidebar navigation, live inline diff preview card on the sign-in hero, bento Overview layout, and two-column Review Detail view.
 
-|                     Reviews list                      |                          One review                           |
-| :---------------------------------------------------: | :-----------------------------------------------------------: |
-| ![Reviews list](docs/images/reviews.png "All reviews") | ![Review detail](docs/images/review-detail.png "Review detail") |
+### AI Studio (`#/ai`)
+- **Live AI Engine Telemetry**: active provider/model (`gemini · gemini-2.5-flash`), diff character budget, review concurrency, and enabled capability pills.
+- **AI Workspace Brief + Health Ring**: circular **AI Code Health Score** (`0–100`) and one-click executive digest summarizing recurring risk patterns and prioritized actions across your repos.
+- **AI Release Notes Generator**: choose any repository (or all repositories) to generate copy-ready Markdown changelogs from completed PR reviews.
+- **AI Workspace Assistant**: multi-repo Q&A chat grounded in your review history with quick-prompt chips.
+
+### AI Review Lab (`#/lab`)
+- **Live Diff Review**: paste any git diff or snippet (or load 3 built-in samples: **Auth & SQL Injection**, **Async Cache Race**, **React State Leak**), pick a focus (**All Issues**, **Security**, **Performance**, **Concurrency**, **Reliability**), and receive a merge verdict (**Approve** / **Comment** / **Request changes**), **0–100 risk score bar**, key changes, and line-level findings with copyable fixes. Toggle **Save result to Reviews history** to persist runs to **Overview** and **Reviews**.
+- **Security Audit**: scans code or diffs for **OWASP/CWE** vulnerabilities, returning overall threat level, CWE ID, severity, exact location, concrete exploit scenario, remediation steps, and copyable patched code.
+- **Test Generator**: produces targeted unit tests for **Vitest**, **Jest**, **Pytest**, or **Go** focused on edge cases, failure paths, and security/regression scenarios, paired with a scenario coverage list.
+
+### Review Detail AI Tools (`#/reviews/:id`)
+- **AI Autofix Patch**: generates a minimal unified `git diff` patch (with syntax-tinted `+`/`-`/`@@` lines and **Copy patch**) plus a verification checklist to fix the findings on any reviewed PR.
+- **Deep Explain** (per comment): expands any finding with its root cause, production failure impact, step-by-step fix strategy, and copyable example code.
+- **Ask AI about this PR**: multi-turn follow-up chat grounded strictly in that review's summary, risk score, highlights, and findings.
 
 ## How a review works
 
 ```mermaid
 flowchart LR
-    GH[GitHub] -->|"pull_request webhook"| W["POST /webhook<br/>verify signature"]
+    GH[GitHub] -->|"pull_request webhook"| W["POST /webhook<br/>verify HMAC signature"]
     W -->|"202 immediately"| GH
     W --> Q[Job queue]
     Q --> C{"claim commit<br/>in MongoDB"}
     C -->|"already handled"| X[ignore]
     C --> D["fetch diff + .pr-reviewer.yml"]
     D --> F["parse, drop lockfiles/binaries,<br/>split into chunks"]
-    F --> L["Claude: one call per chunk<br/>(structured tool output)"]
-    L --> V["validate: real line? new? severe enough?"]
-    V --> P["post one review<br/>with inline comments"]
-    P --> S[(MongoDB: result, tokens, comments)]
-    S --> UI[Dashboard]
+    F --> L["Gemini: one call per chunk<br/>(forced submit_review tool)"]
+    L --> V["validate: real line? new?<br/>severe enough?"]
+    V --> P["post one review<br/>with inline comments & suggestions"]
+    P --> S[(MongoDB: result, risk,<br/>highlights, tokens, comments)]
+    S --> UI["Dashboard · AI Studio · Lab"]
 ```
-
-1. **Webhook.** GitHub sends `pull_request` events (opened, synchronize, reopened, ready_for_review). The
-   handler verifies the HMAC signature, enqueues the work and answers `202` at once, because GitHub gives up
-   after 10 seconds and a review takes longer.
-2. **Claim.** The review is recorded under a unique key (owner, repo, PR number, commit SHA). A duplicate or
-   redelivered webhook for the same commit finds the key taken and does nothing.
-3. **Prepare.** The diff is parsed into files, hunks and lines, tracking each line's number in the new file.
-   Lockfiles, minified/generated files, images and deleted files are dropped. What is left is split into chunks
-   that fit the model's budget; every line is shown to the model with its line number.
-4. **Review.** Each chunk goes to Claude with instructions and a forced `submit_review` tool call, so the answer
-   is structured data, not prose to be parsed.
-5. **Validate.** Every finding is checked before it is posted: well-formed, on a line that is really part of the
-   diff, above the configured severity, not already posted on an earlier push, within the comment limit.
-6. **Post.** One GitHub review with a summary and inline comments. If GitHub rejects a line position (422), the
-   findings are posted as a plain-text review instead of being lost.
 
 ## Repo settings: `.pr-reviewer.yml`
 
@@ -74,137 +73,84 @@ Optional file at the root of a reviewed repository (all keys optional):
 
 ```yaml
 enabled: true
-ignore: ["docs/**", "**/*.generated.ts"]   # extra globs to skip
-focus: [security, error handling]           # areas to emphasise
-instructions: "We use Result types, not exceptions."
-minSeverity: warning          # suggestion | warning | critical
-maxComments: 10               # 1-50, most severe kept first
+ignore: ['docs/**', '**/*.generated.ts'] # extra globs to skip
+focus: [security, error handling] # areas to emphasise
+instructions: 'We use Result types, not exceptions.'
+minSeverity: warning # suggestion | warning | critical
+maxComments: 10 # 1-50, most severe kept first
 reviewDrafts: false
 ```
 
-A broken file never blocks a review: defaults are used and the problem is mentioned in the review summary.
-Adding the label `no-ai-review` to a pull request skips it. Pull requests from bots are skipped.
+A broken file never blocks a review: defaults are used and the problem is noted in the review summary. Adding the label `no-ai-review` skips a PR, and bot PRs are always skipped.
 
-## Control which pull requests use Claude
+## API Overview
 
-By default, any non-bot pull request in an installed repository can trigger a review. For a personal installation,
-restrict reviews by setting `ALLOWED_AUTHORS` in `.env` to your GitHub username (or a comma-separated list of
-usernames). For example:
+| Endpoint | Auth | Purpose |
+| --- | --- | --- |
+| `GET /health` | Public | Health check |
+| `POST /webhook` | HMAC (`x-hub-signature-256`) | Receives GitHub `pull_request` events |
+| `GET /api/auth/github/login` | Public | Starts GitHub OAuth flow (auto-signs in during demo mode) |
+| `GET /api/auth/github/callback` | Public | Verifies CSRF `state`, sets signed `HttpOnly` session cookie |
+| `GET /api/auth/me` | Session | Returns the signed-in GitHub user profile |
+| `POST /api/auth/logout` | Public | Clears the session cookie |
+| `GET /api/stats` | Session | Account-scoped KPI totals, daily series, severity, risk, health score, repos |
+| `GET /api/reviews` | Session | Account-scoped paginated list with `status` and `repo` filters |
+| `GET /api/reviews/:id` | Session | Single review with full comments, risk metadata, and highlights |
+| `POST /api/reviews/:id/ask` | Session | Follow-up Q&A grounded in that review |
+| `POST /api/reviews/:id/autofix` | Session | Generates unified git diff patch and verification checklist |
+| `POST /api/reviews/:id/explain` | Session | Deep-explains one finding (root cause, impact, fix steps, code) |
+| `GET /api/ai/status` | Session | Active provider, model, diff budget, concurrency, and capabilities |
+| `POST /api/ai/insights` | Session | Generates an AI workspace engineering brief |
+| `POST /api/ai/release-notes` | Session | Drafts Markdown release notes from completed reviews |
+| `POST /api/ai/chat` | Session | Multi-repo Q&A chat grounded in workspace review history |
+| `POST /api/ai/lab/review` | Session | Live Diff Review (optional `saveToHistory` persistence) |
+| `POST /api/ai/lab/security` | Session | OWASP/CWE Security Audit |
+| `POST /api/ai/lab/tests` | Session | Unit Test Generator (`vitest`, `jest`, `pytest`, `go`) |
+
+## Control which pull requests use Gemini
+
+By default, any non-bot pull request in an installed repository can trigger a review. Restrict usage in `.env`:
 
 ```dotenv
 ALLOWED_AUTHORS=your-github-username
-```
-
-Usernames are matched without regard to capitalization. A pull request from anyone outside the list is recorded as
-skipped before repository files or the diff are fetched, and Claude is not called. Leave this variable empty to allow
-all authors.
-
-You can also require a label:
-
-```dotenv
 REQUIRE_LABEL=trigger-review
 ```
 
-Only pull requests carrying that label are reviewed. Adding the label triggers a review; later pushes trigger another
-review while the label remains. Label permission depends on your repository's GitHub settings and roles, so use the
-author allowlist as an additional restriction when only selected contributors should incur model usage. Both settings
-can be enabled together.
+- `ALLOWED_AUTHORS`: comma-separated GitHub usernames (case-insensitive). Empty allows all non-bot authors.
+- `REQUIRE_LABEL`: only reviews PRs carrying that label (adding the label triggers a review).
 
 ## Design decisions and trade-offs
 
-**Structured output through a forced tool call.** Asking a model for JSON in prose fails in small, annoying ways
-(extra text, trailing commas). A required tool with a JSON schema makes the reply data. Even so, nothing the model
-returns is trusted: each finding is validated (see below).
+- **Native `fetch` Gemini adapter**: `GeminiReviewer` calls the Gemini REST `generateContent` endpoint directly with zero extra runtime SDK dependencies. It uses forced function calling (`mode: 'ANY'`, `submit_review`) for PR diff reviews and `responseMimeType: 'application/json'` + `responseSchema` for structured AI Review Lab, Autofix, and Deep Explain responses.
+- **Untrusted input framing**: PR titles, descriptions, diffs, and pasted lab snippets are wrapped in tagged blocks (`<pull_request>`, `<diff>`, `<code_input>`, `<review_context>`) with instructions to ignore embedded directives.
+- **Content-based deduplication**: Each comment gets a SHA-1 fingerprint of file path + normalized text so shifted line numbers across pushes don't re-post the same comment.
+- **Idempotent claiming**: Unique MongoDB index on `(owner, repo, prNumber, headSha)` guarantees duplicate webhook deliveries only trigger one review.
+- **Stateless signed sessions**: `pr_session` is HMAC-SHA256 signed with `SESSION_SECRET` (`HttpOnly; SameSite=Lax`, 7-day expiry), eliminating server-side session storage.
 
-**Validate against the diff, because GitHub is strict.** A review comment on a line that is not in the diff makes
-GitHub reject the *whole* review with 422. Models get line numbers wrong sometimes. So the app shows the model
-numbered lines, then drops any finding whose path/line is not a changed or context line. The cost is the occasional
-lost finding; the alternative is losing entire reviews.
+## Tests & Quality
 
-**Deduplicate by content, not by line.** After a new push, lines shift, so the same remark would land on a new
-line number and be posted again. Each comment gets a fingerprint (hash of file + normalised text, ignoring the
-line), and fingerprints of comments already posted on the PR are skipped. Trade-off: if the same issue really
-appears in two places in one file with identical wording, only the first is reported.
+`npm test` runs both suites; `npm run test:coverage` enforces coverage floors.
 
-**Untrusted input.** The PR title, description and code are written by other people and could contain "ignore your
-instructions" text. They are placed inside tagged blocks and the system prompt says to treat them as data. This
-lowers the risk, it does not remove it. The model has no tools that act on the world (its only tool just returns
-findings), so the worst case is a bad or misleading comment, not an action.
+- **Backend**: 13 test files, **124 tests passing** (7 MongoDB store contract tests skipped unless `MONGO_TEST_URI` is set) — **~91%** statements, **~80.4%** branches, **~90.8%** functions.
+- **Frontend**: 4 test files, **39 tests passing** — **~97.3%** statements, **~88.4%** branches, **~93.4%** functions.
 
-**Idempotency through a unique key.** GitHub retries and redelivers webhooks. Instead of a lock, the database's
-unique index on (repo, PR, commit) decides who owns a review, so it also holds when several instances run.
-Failed, skipped (e.g. draft) and stuck runs (older than 15 minutes) can be claimed again.
-
-**In-process queue.** A small bounded queue keeps the webhook fast and limits concurrent reviews. The cost is that
-queued work is lost if the process dies; the claim record plus GitHub redelivery covers most of that. For
-production scale, replace it with a durable queue (SQS, BullMQ on Redis, ...). The interface is one class.
-
-**Big pull requests.** Files are packed into chunks; a single huge file is split at line boundaries with its header
-repeated. There is a total budget (`MAX_DIFF_CHARS`); chunks beyond it are dropped and the review says so instead of
-silently reviewing part of the change. Chunks are reviewed in parallel (3 at a time). Trade-off: the model sees
-one chunk at a time, so it can miss problems that span chunks.
-
-**Partial failure.** If some chunks fail (rate limit, outage) the rest still produce a review and the summary
-names the gap. Only if every call fails is the review marked failed (and it can be retried on redelivery).
-
-**Dashboard auth.** One shared bearer token, compared in constant time. Simple and honest for a single-team tool;
-it is not per-user auth. The token is kept in `sessionStorage`, so it goes away when the tab closes.
-
-**No comment when clean.** A review with nothing to say posts nothing, to avoid noise on every push. The dashboard
-still records the run.
-
-## Known limits
-
-- One shared dashboard token, no roles.
-- Statistics are computed from the latest 1,000 reviews in memory; use aggregation queries beyond that.
-- Only the diff is sent. The model does not see the rest of the repository, so it cannot judge code it cannot see.
-- Cost is proportional to diff size. The dashboard shows tokens per review; cap it with `MAX_DIFF_CHARS`.
-- LLM output is probabilistic. Treat comments as suggestions from a second reviewer.
-
-## Tests
-
-`npm test` runs both suites (`npm run test:coverage` adds a coverage report and enforces the floors).
-
-**Backend, 99 tests (~92% of statements).** Diff parsing (renames, new/deleted/binary files, multiple hunks, odd
-whitespace), file filtering, chunking, comment validation and dedupe, repo config parsing, the whole review flow with a
-fake GitHub and fake model (skips, retries, 422 fallback, partial failures, idempotency), webhook signature
-verification and the HTTP API, the Anthropic request/response handling (through the SDK with a fake `fetch`), the
-GitHub client adapter, settings loading, the job queue and statistics. The MongoDB store tests run when `MONGO_TEST_URI`
-is set (CI does this), so a local run reports lower coverage for that file.
-
-**Frontend, 36 tests (~99% of statements).** Rendered with React Testing Library against a fake API: the sign-in gate
-(wrong, right and expired tokens), overview numbers and empty/error states, the chart (bars, peak label, tooltip, table
-view), the reviews list with filters and pagination, the detail page, and the theme switch.
-
-Coverage floors live in each package's Vitest config. They sit a little below today's numbers, so they catch a real drop
-without failing on noise.
-
-## Code quality and git hooks
-
-| Tool                                         | What it does                                                  |
-| -------------------------------------------- | ------------------------------------------------------------- |
-| ESLint (`npm run lint`)                      | Catches real bugs: unused code, hook misuse, unsafe patterns  |
-| Prettier (`npm run format` / `format:check`) | One code style, no formatting debates                         |
-| Husky + lint-staged                          | On every commit: fix and format the staged files              |
-| Husky pre-commit                             | Then typecheck and run all tests; a failure blocks the commit |
-| commitlint                                   | Commit messages must follow Conventional Commits (`feat: …`)  |
-
-Hooks install themselves with `npm install` at the repository root (`npm run install:all` does that plus both
-packages). They are a convenience, not a gate: `--no-verify` skips them, so CI runs the same lint, format, typecheck and
-test checks on every push and pull request.
+Root scripts from [package.json](package.json): `install:all`, `demo`, `dev:backend`, `dev:frontend`, `lint`, `lint:fix`, `format`, `format:check`, `typecheck`, `test`, `test:coverage`, `build`, `clean`.
 
 ## Project layout
 
-```
-backend/                Express API, webhook handler, review pipeline, MongoDB store
-frontend/               React dashboard (Overview, Reviews, Review detail)
-docs/SETUP.md           Register the GitHub App and run everything
+```text
+backend/
+  src/auth/             GitHub OAuth client & HMAC-signed cookie sessions
+  src/api/              REST API routes (auth, stats, reviews, AI Studio, AI Review Lab)
+  src/github/           Webhook verification & Octokit GitHub client adapter
+  src/review/           Diff parsing, filtering, chunking, validation, Gemini adapter, AI feature prompts/schemas
+  src/store/            ReviewStore interface, MemoryReviewStore, MongoReviewStore
+  src/demo/             Deterministic demo dataset generator
+frontend/
+  src/pages/            Overview, Reviews, ReviewDetail, AiStudio, AiLab
+  src/components/       Badges (Status, Severity, Risk), StatTile, BarList, DailyChart
+  src/api.ts            Same-origin API client
+  src/styles.css        Emerald-slate light/dark design system
+docs/SETUP.md           Complete local & cloud setup walkthrough
 docker-compose.yml      mongo + backend + frontend
-.github/workflows/      CI: lint, format, tests + coverage, builds, Docker image builds
-.husky/                 Git hooks (pre-commit, commit-msg)
-package.json            Repo tooling and shortcuts: install:all | dev:backend | dev:frontend | lint | format | test | build | clean
-eslint.config.mjs, .prettierrc.json, commitlint.config.mjs   Tooling configuration
 ```
-
-Run locally: see [docs/SETUP.md](docs/SETUP.md).
-# pr-review

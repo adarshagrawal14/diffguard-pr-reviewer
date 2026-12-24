@@ -4,13 +4,14 @@ Applies to `backend/`. Root `AGENTS.md` rules also apply.
 
 ## Map
 
-- `src/github/` webhook handling and GitHub API calls
-- `src/review/` review logic and Claude prompt
-- `src/store/` persistence (Mongoose)
-- `src/api/` dashboard REST API
+- `src/auth/` GitHub OAuth client (`github.ts`) and HMAC-signed session cookies (`session.ts`)
+- `src/github/` webhook handling (`webhooks.ts`) and Octokit client (`client.ts`)
+- `src/review/` diff pipeline, `gemini.ts` adapter (`review`, `ask`, `generateJson`), `aiFeatures.ts` prompts & schemas
+- `src/store/` persistence (`types.ts`, `memory.ts`, `mongo.ts`) with per-account `userLogin` scoping
+- `src/api/` dashboard & AI REST API (`router.ts`, `stats.ts`)
 - `src/queue.ts` review job queue
-- `src/config.ts` env vars and `.pr-reviewer.yml` parsing
-- `src/demo/` fake GitHub, Anthropic and store for `npm run demo`
+- `src/config.ts` env var validation via Zod
+- `src/demo/` & `src/demo.ts` deterministic fake data, auto-login demo user, and mock AI responses for `npm run demo`
 
 ## Commands (from `backend/`)
 
@@ -20,9 +21,9 @@ Applies to `backend/`. Root `AGENTS.md` rules also apply.
 ## Rules
 
 - Webhook signature must be verified before any processing. Never weaken it.
-- Mock GitHub (Octokit) and Anthropic in tests. No real network calls.
+- All `/api/*` data and AI endpoints (except `/api/auth/*` and `/health`) must require a valid `pr_session` cookie and scope results to the signed-in `user.login`.
+- Mock GitHub (Octokit) and Gemini (`fetch` / `LlmReviewer`) in tests. No real network calls.
 - Mongo store tests need `MONGO_TEST_URI` and are skipped without it. Don't remove the skip.
-- Validate env vars and repo config in `config.ts`, fail fast with a clear error.
-- Don't log diffs, tokens, or the private key.
-- Changing the review prompt or DB schema: ask first.
-- Keep `demo/` working when you change interfaces it fakes.
+- Validate env vars and request payloads with Zod; fail fast with clear error messages.
+- Don't log diffs, tokens, cookies, API keys, or the private key.
+- Keep `demo.ts` and `demo/seed.ts` working when changing store or `LlmReviewer` interfaces.
