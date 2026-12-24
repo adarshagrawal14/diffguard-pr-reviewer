@@ -20,7 +20,7 @@
     "@anthropic-ai/sdk": "^0.129.0",
     "@octokit/webhooks": "^14.2.0",
     "express": "^5.2.1",
-    "minimatch": "^10.2.6",
+    "minimatch": "^11.0.19",
     "mongoose": "^9.10.3",
     "octokit": "^5.0.5",
     "yaml": "^2.9.1",
