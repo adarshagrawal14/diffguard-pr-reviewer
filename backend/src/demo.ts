@@ -165,9 +165,13 @@ const demoLlm: LlmReviewer = {
 }
 
 // Webhook deliveries are rejected in demo mode (nobody knows this random secret).
+const STATIC_DIR = process.env['STATIC_DIR']
 const webhooks = new Webhooks({ secret: crypto.randomUUID() })
-createApp({ webhooks, store, auth, sessionSecret: SESSION_SECRET, log, llm: demoLlm }).listen(PORT, () => {
-  console.log(`\nDemo backend running on http://localhost:${PORT} with ${count} fake reviews.`)
-  console.log(`Start the dashboard in another terminal:  npm run dev:frontend`)
-  console.log(`Then open ${APP_URL} and click "Connect with GitHub" (signs in as @adarsh).\n`)
-})
+createApp({ webhooks, store, auth, sessionSecret: SESSION_SECRET, log, llm: demoLlm, staticDir: STATIC_DIR }).listen(
+  PORT,
+  () => {
+    console.log(`\nDemo backend running on http://localhost:${PORT} with ${count} fake reviews.`)
+    console.log(`Start the dashboard in another terminal:  npm run dev:frontend`)
+    console.log(`Then open ${APP_URL} — opens straight into the dashboard as @adarsh (no login).\n`)
+  },
+)

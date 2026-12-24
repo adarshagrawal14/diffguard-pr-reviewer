@@ -16,7 +16,7 @@ Demo mode runs the real backend API on top of an in-memory store seeded with 40 
 npm run install:all
 npm run demo            # terminal 1: demo backend on :3001
 npm run dev:frontend    # terminal 2: dashboard on http://localhost:5173
-# Click "Connect with GitHub" to sign in immediately as @adarsh
+# Opens straight into the dashboard as @adarsh (no login required)
 ```
 
 ## Key Features

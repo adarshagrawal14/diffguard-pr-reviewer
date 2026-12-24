@@ -314,8 +314,15 @@ describe('dashboard auth', () => {
     expect(failed.headers['location']).toBe(`${APP_URL}/?auth_error=oauth_failed`)
   })
 
-  it('supports demo login when demoUser is configured and clears session on logout', async () => {
+  it('bypasses login in demo mode when demoUser is configured and clears session on logout', async () => {
     authProvider.demoUser = adarshUser
+    const me = await request(app).get('/api/auth/me')
+    expect(me.status).toBe(200)
+    expect(me.body.user).toEqual(adarshUser)
+
+    const stats = await request(app).get('/api/stats')
+    expect(stats.status).toBe(200)
+
     const res = await request(app).get('/api/auth/github/login')
     expect(res.status).toBe(302)
     expect(res.headers['location']).toBe(`${APP_URL}/`)

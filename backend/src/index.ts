@@ -60,6 +60,7 @@ async function main() {
       maxDiffChars: config.MAX_DIFF_CHARS,
       reviewConcurrency: config.REVIEW_CONCURRENCY,
     },
+    staticDir: process.env['STATIC_DIR'],
   })
   const server = app.listen(config.PORT, () => log.info('listening', { port: config.PORT }))
 

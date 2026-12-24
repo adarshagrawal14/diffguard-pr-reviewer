@@ -1,0 +1,52 @@
+# Render Blueprint that deploys TWO separate public URLs from the same repository:
+#   1. ai-pr-reviewer-demo  -> standalone Demo (no login, no DB, no API keys)
+#   2. ai-pr-reviewer       -> full app (GitHub OAuth + Webhooks + Gemini + MongoDB Atlas)
+
+services:
+  - type: web
+    name: ai-pr-reviewer-demo
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerCommand: node dist/demo.js
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: '3001'
+      - key: STATIC_DIR
+        value: /app/public
+      - key: APP_URL
+        sync: false
+
+  - type: web
+    name: ai-pr-reviewer
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerCommand: node dist/index.js
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: '3001'
+      - key: STATIC_DIR
+        value: /app/public
+      - key: APP_URL
+        sync: false
+      - key: MONGO_URI
+        sync: false
+      - key: GITHUB_APP_ID
+        sync: false
+      - key: GITHUB_PRIVATE_KEY
+        sync: false
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: ALLOWED_AUTHORS
+        value: ''

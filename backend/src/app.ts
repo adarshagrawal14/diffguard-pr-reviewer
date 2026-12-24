@@ -14,6 +14,8 @@ export interface AppDeps {
   log: Logger
   llm?: LlmReviewer
   aiMeta?: AiMeta
+  /** When set, serve the built frontend SPA from this directory (single-origin production deploy). */
+  staticDir?: string
 }
 
 export function createApp(deps: AppDeps) {
@@ -65,6 +67,10 @@ export function createApp(deps: AppDeps) {
       aiMeta: deps.aiMeta,
     }),
   )
+
+  if (deps.staticDir) {
+    app.use(express.static(deps.staticDir))
+  }
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     deps.log.error('request failed', { error: err instanceof Error ? err.message : String(err) })

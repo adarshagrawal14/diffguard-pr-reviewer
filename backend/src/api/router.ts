@@ -138,6 +138,7 @@ export function apiRouter({ store, auth, sessionSecret, log, llm, aiMeta }: ApiD
   const secureCookie = auth.appUrl.startsWith('https://')
 
   const getUser = (req: Request): SessionUser | null => {
+    if (auth.demoUser) return auth.demoUser
     const cookies = parseCookies(req)
     return verifySession(cookies[SESSION_COOKIE], sessionSecret)
   }
