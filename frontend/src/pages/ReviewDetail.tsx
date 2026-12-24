@@ -1,40 +1,206 @@
 import { FormEvent, useState } from 'react'
-import { api, UnauthorizedError, type ChatMessage, type ReviewComment } from '../api'
+import {
+  api,
+  UnauthorizedError,
+  type AutofixResponse,
+  type ChatMessage,
+  type DeepExplainResponse,
+  type ReviewComment,
+} from '../api'
 import { RiskBadge, SeverityBadge, StatusBadge } from '../components/Badges'
 import { compact, formatDuration, plainMarkdown, timeAgo } from '../format'
 import { useApi } from '../useApi'
 
 const QUICK_PROMPTS = ['What should I fix first?', 'Explain the risk level', 'Draft a concise PR reply']
 
-function groupByFile(comments: ReviewComment[]): [string, ReviewComment[]][] {
-  const groups = new Map<string, ReviewComment[]>()
-  for (const c of comments) groups.set(c.path, [...(groups.get(c.path) ?? []), c])
+function groupByFile(comments: ReviewComment[]): [string, { comment: ReviewComment; index: number }[]][] {
+  const groups = new Map<string, { comment: ReviewComment; index: number }[]>()
+  comments.forEach((comment, index) => {
+    groups.set(comment.path, [...(groups.get(comment.path) ?? []), { comment, index }])
+  })
   return [...groups.entries()]
 }
 
-function SuggestedFix({ code }: { code: string }) {
+function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false)
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(code)
+      await navigator.clipboard.writeText(text)
       setCopied(true)
       setTimeout(() => setCopied(false), 1800)
     } catch {
       // Clipboard may be unavailable in non-HTTPS contexts.
     }
   }
+  return (
+    <button type="button" className="fix-copy" onClick={() => void copy()}>
+      {copied ? 'Copied' : label}
+    </button>
+  )
+}
 
+function SuggestedFix({ code }: { code: string }) {
   return (
     <div className="fix-box">
       <div className="fix-head">
         <span>Suggested fix</span>
-        <button type="button" className="fix-copy" onClick={copy}>
-          {copied ? 'Copied' : 'Copy fix'}
-        </button>
+        <CopyButton text={code} label="Copy fix" />
       </div>
       <pre className="fix-code">
         <code>{code}</code>
       </pre>
+    </div>
+  )
+}
+
+function DeepExplainPanel({
+  reviewId,
+  commentIndex,
+  onUnauthorized,
+}: {
+  reviewId: string
+  commentIndex: number
+  onUnauthorized: () => void
+}) {
+  const [data, setData] = useState<DeepExplainResponse | null>(null)
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function toggle() {
+    if (open) {
+      setOpen(false)
+      return
+    }
+    setOpen(true)
+    if (data) return
+    setBusy(true)
+    setError(null)
+    try {
+      setData(await api.explain(reviewId, commentIndex))
+    } catch (e) {
+      if (e instanceof UnauthorizedError) {
+        onUnauthorized()
+        return
+      }
+      setError(e instanceof Error ? e.message : 'Failed to explain finding.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="explain-wrap">
+      <button type="button" className="prompt-chip" onClick={() => void toggle()} disabled={busy}>
+        {busy ? 'Explaining…' : open ? 'Hide Deep Explain' : 'Deep Explain'}
+      </button>
+      {open && error && <p className="error small">{error}</p>}
+      {open && data && (
+        <div className="explain-box">
+          <p>
+            <strong>Root cause:</strong> {data.rootCause}
+          </p>
+          <p>
+            <strong>Production impact:</strong> {data.impact}
+          </p>
+          {data.fixSteps.length > 0 && (
+            <div>
+              <strong className="small">Step-by-step fix:</strong>
+              <ol className="explain-steps">
+                {data.fixSteps.map((step, i) => (
+                  <li key={i}>{step}</li>
+                ))}
+              </ol>
+            </div>
+          )}
+          {data.exampleCode && (
+            <div className="fix-box">
+              <div className="fix-head">
+                <span>Example fix</span>
+                <CopyButton text={data.exampleCode} label="Copy code" />
+              </div>
+              <pre className="fix-code">
+                <code>{data.exampleCode}</code>
+              </pre>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function AutofixCard({ reviewId, onUnauthorized }: { reviewId: string; onUnauthorized: () => void }) {
+  const [data, setData] = useState<AutofixResponse | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function generate() {
+    setBusy(true)
+    setError(null)
+    try {
+      setData(await api.autofix(reviewId))
+    } catch (e) {
+      if (e instanceof UnauthorizedError) {
+        onUnauthorized()
+        return
+      }
+      setError(e instanceof Error ? e.message : 'Failed to generate autofix patch.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head" style={{ marginBottom: data ? 12 : 0 }}>
+        <div>
+          <h2>AI Autofix Patch</h2>
+          <p className="muted">Generate a minimal unified git diff patch and verification checklist for this PR.</p>
+        </div>
+        <button type="button" className="ask-submit" disabled={busy} onClick={() => void generate()}>
+          {busy ? 'Generating…' : data ? 'Regenerate Patch' : 'Generate Autofix Patch'}
+        </button>
+      </div>
+      {error && <p className="error small">{error}</p>}
+      {data && (
+        <>
+          <div className="fix-box">
+            <div className="fix-head">
+              <span>Unified diff patch · {compact(data.usage.inputTokens + data.usage.outputTokens)} tokens</span>
+              <CopyButton text={data.patch} label="Copy patch" />
+            </div>
+            <pre className="fix-code diff-patch">
+              {data.patch.split('\n').map((line, i) => (
+                <div
+                  key={i}
+                  className={
+                    line.startsWith('+') && !line.startsWith('+++')
+                      ? 'patch-add'
+                      : line.startsWith('-') && !line.startsWith('---')
+                        ? 'patch-del'
+                        : line.startsWith('@@')
+                          ? 'patch-hunk'
+                          : undefined
+                  }
+                >
+                  {line}
+                </div>
+              ))}
+            </pre>
+          </div>
+          {data.checklist.length > 0 && (
+            <div style={{ marginTop: 12 }}>
+              <strong className="small">Verification checklist</strong>
+              <ul className="highlights-list">
+                {data.checklist.map((item, i) => (
+                  <li key={i}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
     </div>
   )
 }
@@ -177,29 +343,32 @@ export function ReviewDetail({ id, onUnauthorized }: { id: string; onUnauthorize
             <div className="card">
               <h2>Comments ({r.comments.length})</h2>
               {r.comments.length === 0 && <p className="muted">No comments were posted for this commit.</p>}
-              {groupByFile(r.comments).map(([path, comments]) => (
+              {groupByFile(r.comments).map(([path, items]) => (
                 <section key={path} className="file-group">
                   <div className="file-group-head">
                     <h3>{path}</h3>
                     <span className="muted small">
-                      {comments.length} {comments.length === 1 ? 'finding' : 'findings'}
+                      {items.length} {items.length === 1 ? 'finding' : 'findings'}
                     </span>
                   </div>
                   <div className="file-group-body">
-                    {comments.map((c, i) => (
-                      <article key={`${c.line}-${i}`} className={`comment sev-${c.severity}`}>
+                    {items.map(({ comment: c, index }) => (
+                      <article key={`${c.line}-${index}`} className={`comment sev-${c.severity}`}>
                         <div className="comment-head">
                           <SeverityBadge severity={c.severity} />
                           <span className="comment-line">line {c.line}</span>
                         </div>
                         <p>{c.body}</p>
                         {c.suggestionCode && <SuggestedFix code={c.suggestionCode} />}
+                        <DeepExplainPanel reviewId={r.id} commentIndex={index} onUnauthorized={onUnauthorized} />
                       </article>
                     ))}
                   </div>
                 </section>
               ))}
             </div>
+
+            {r.comments.length > 0 && <AutofixCard reviewId={r.id} onUnauthorized={onUnauthorized} />}
 
             <AskAiPanel reviewId={r.id} onUnauthorized={onUnauthorized} />
           </div>

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { riskFromScore } from '../src/review/aiFeatures.js'
 import { GeminiReviewer } from '../src/review/gemini.js'
 
 interface Captured {
@@ -164,6 +165,34 @@ describe('GeminiReviewer', () => {
       { role: 'model', parts: [{ text: 'Hello' }] },
       { role: 'user', parts: [{ text: 'What first?' }] },
     ])
+  })
+
+  it('generates structured JSON via generateJson() and rejects malformed JSON', async () => {
+    const { reviewer, captured } = reviewerReturning([
+      {
+        body: geminiResponse([{ text: '{"verdict":"approve","riskScore":12}' }], {
+          promptTokenCount: 80,
+          candidatesTokenCount: 15,
+        }),
+      },
+    ])
+    const res = await reviewer.generateJson({
+      system: 'JSON_SYS',
+      user: 'JSON_USER',
+      responseSchema: { type: 'OBJECT', properties: { verdict: { type: 'STRING' } } },
+    })
+    expect(res).toEqual({
+      data: { verdict: 'approve', riskScore: 12 },
+      usage: { inputTokens: 80, outputTokens: 15 },
+    })
+    expect(captured[0]!.body['generationConfig'].responseMimeType).toBe('application/json')
+
+    const broken = reviewerReturning([{ body: geminiResponse([{ text: '{not-json' }]) }])
+    await expect(
+      broken.reviewer.generateJson({ system: 's', user: 'u', responseSchema: { type: 'OBJECT' } }),
+    ).rejects.toThrow(/malformed JSON/)
+
+    expect([riskFromScore(85), riskFromScore(50), riskFromScore(10)]).toEqual(['high', 'medium', 'low'])
   })
 
   it('surfaces non-retryable and exhausted API errors', async () => {

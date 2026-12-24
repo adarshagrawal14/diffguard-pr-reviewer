@@ -168,6 +168,81 @@ export function authedApi(
       }
     }
     if (url.pathname === '/api/reviews') return { body: (data.reviews ?? (() => page([summary()])))(url) }
+    if (url.pathname === '/api/ai/lab/review' && init?.method === 'POST') {
+      return {
+        body: {
+          verdict: 'request_changes',
+          riskScore: 86,
+          riskLevel: 'high',
+          riskReason: 'Direct SQL string interpolation detected.',
+          highlights: ['Modified login handler query'],
+          summary: 'Critical SQL injection issue found.',
+          comments: [
+            {
+              path: 'src/auth.ts',
+              line: 4,
+              severity: 'critical',
+              body: 'Use parameterised query instead of template literal.',
+              suggestionCode: 'db.query("SELECT id FROM users WHERE email = $1", [email])',
+            },
+          ],
+          savedReviewId: 'lab-1',
+          usage: { inputTokens: 310, outputTokens: 90 },
+        },
+      }
+    }
+    if (url.pathname === '/api/ai/lab/security' && init?.method === 'POST') {
+      return {
+        body: {
+          threatLevel: 'critical',
+          summary: '1 critical vulnerability detected.',
+          vulnerabilities: [
+            {
+              cwe: 'CWE-89',
+              title: 'SQL Injection',
+              severity: 'critical',
+              location: 'src/auth.ts:4',
+              exploitScenario: 'Attacker passes OR 1=1.',
+              remediation: 'Use bound parameters.',
+              patchedCode: 'db.query($1, [email])',
+            },
+          ],
+          usage: { inputTokens: 290, outputTokens: 85 },
+        },
+      }
+    }
+    if (url.pathname === '/api/ai/lab/tests' && init?.method === 'POST') {
+      return {
+        body: {
+          framework: 'vitest',
+          testCode: "it('blocks sql injection', () => {})",
+          scenarios: [
+            { name: 'SQL injection payload', kind: 'security', description: 'Blocks malicious email input.' },
+          ],
+          usage: { inputTokens: 240, outputTokens: 70 },
+        },
+      }
+    }
+    if (url.pathname.endsWith('/autofix') && init?.method === 'POST') {
+      return {
+        body: {
+          patch: '--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-old\n+new',
+          checklist: ['Run npm test'],
+          usage: { inputTokens: 200, outputTokens: 55 },
+        },
+      }
+    }
+    if (url.pathname.endsWith('/explain') && init?.method === 'POST') {
+      return {
+        body: {
+          rootCause: 'HOST env var may be undefined.',
+          impact: 'Throws TypeError at startup.',
+          fixSteps: ['Provide fallback localhost', 'Add unit test'],
+          exampleCode: 'const host = process.env.HOST ?? "localhost"',
+          usage: { inputTokens: 180, outputTokens: 60 },
+        },
+      }
+    }
     if (url.pathname.endsWith('/ask') && init?.method === 'POST') {
       return { body: { answer: 'Fix the null check on HOST first.', usage: { inputTokens: 120, outputTokens: 20 } } }
     }

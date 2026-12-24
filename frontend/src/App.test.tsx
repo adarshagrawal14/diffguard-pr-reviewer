@@ -230,6 +230,49 @@ describe('review detail', () => {
     await user.click(screen.getByRole('button', { name: 'What should I fix first?' }))
     expect(await screen.findByText('Fix the null check on HOST first.')).toBeInTheDocument()
     expect(screen.getByText('140 tokens')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Generate Autofix Patch' }))
+    expect(await screen.findByText('Run npm test')).toBeInTheDocument()
+
+    const explainButtons = screen.getAllByRole('button', { name: 'Deep Explain' })
+    await user.click(explainButtons[0]!)
+    expect(await screen.findByText('HOST env var may be undefined.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Hide Deep Explain' }))
+    await user.click(screen.getByRole('button', { name: 'Copy patch' }))
+  })
+})
+
+describe('AI Review Lab', () => {
+  it('runs live diff review, security audit, and test generator with sample code', async () => {
+    window.location.hash = '#/lab'
+    authedApi()
+    const user = userEvent.setup()
+    render(<App />)
+
+    expect(await screen.findByRole('heading', { name: 'AI Review Lab' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Run Live Diff Review' }))
+    expect(await screen.findByText(/Paste at least 10 characters/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Auth & SQL Injection' }))
+    await user.selectOptions(screen.getByLabelText('Review focus'), 'performance')
+    await user.click(screen.getByRole('checkbox', { name: /Save result to Reviews history/ }))
+    await user.click(screen.getByRole('button', { name: 'Run Live Diff Review' }))
+    expect(await screen.findByText('Request changes')).toBeInTheDocument()
+    expect(screen.getByText('86 / 100')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Copy fix' }))
+
+    await user.click(screen.getByRole('tab', { name: 'Security Audit' }))
+    await user.click(screen.getByRole('button', { name: 'Run Security Audit' }))
+    expect(await screen.findByText('CWE-89')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Copy patch' }))
+
+    await user.click(screen.getByRole('tab', { name: 'Test Generator' }))
+    await user.selectOptions(screen.getByLabelText('Test framework'), 'pytest')
+    await user.click(screen.getByRole('button', { name: 'Generate Pytest Tests' }))
+    expect(await screen.findByText('SQL injection payload')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Copy tests' }))
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    await user.click(screen.getByRole('tab', { name: 'Live Diff Review' }))
   })
 })
 

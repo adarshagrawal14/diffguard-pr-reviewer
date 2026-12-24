@@ -85,6 +85,78 @@ beforeEach(() => {
         if (messages.at(-1)?.content === 'fail') throw new Error('boom')
         return { answer: 'Add a default fallback for HOST.', usage: { inputTokens: 50, outputTokens: 12 } }
       },
+      generateJson: async ({ system }: { system: string; user: string; responseSchema: Record<string, unknown> }) => {
+        if (system.includes('AI Review Lab')) {
+          return {
+            data: {
+              verdict: 'request_changes',
+              riskScore: 80,
+              riskLevel: 'high',
+              riskReason: 'SQL injection risk.',
+              highlights: ['Added login query'],
+              summary: 'Fix injection before merge.',
+              comments: [
+                {
+                  path: 'src/auth.ts',
+                  line: 3,
+                  severity: 'critical',
+                  body: 'Use parameterised query.',
+                  suggestionCode: 'db.query("SELECT * FROM users WHERE email = $1", [email])',
+                },
+              ],
+            },
+            usage: { inputTokens: 100, outputTokens: 50 },
+          }
+        }
+        if (system.includes('security auditor')) {
+          return {
+            data: {
+              threatLevel: 'critical',
+              summary: 'Critical injection flaw.',
+              vulnerabilities: [
+                {
+                  cwe: 'CWE-89',
+                  title: 'SQL Injection',
+                  severity: 'critical',
+                  location: 'src/auth.ts:3',
+                  exploitScenario: 'Inject OR 1=1',
+                  remediation: 'Parameterise query.',
+                  patchedCode: 'db.query($1, [email])',
+                },
+              ],
+            },
+            usage: { inputTokens: 100, outputTokens: 50 },
+          }
+        }
+        if (system.includes('QA engineer')) {
+          return {
+            data: {
+              framework: 'pytest',
+              testCode: 'def test_login(): pass',
+              scenarios: [{ name: 'Empty input', kind: 'edge-case', description: 'Rejects empty email.' }],
+            },
+            usage: { inputTokens: 90, outputTokens: 40 },
+          }
+        }
+        if (system.includes('unified git diff patch')) {
+          return {
+            data: {
+              patch: '--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-bad\n+good',
+              checklist: ['Run tests'],
+            },
+            usage: { inputTokens: 80, outputTokens: 30 },
+          }
+        }
+        return {
+          data: {
+            rootCause: 'Missing null guard.',
+            impact: 'Server crash on undefined value.',
+            fixSteps: ['Guard null', 'Add test'],
+            exampleCode: 'if (!x) return null',
+          },
+          usage: { inputTokens: 70, outputTokens: 25 },
+        }
+      },
     },
   )
   authProvider = {
@@ -367,6 +439,87 @@ describe('dashboard API', () => {
     expect((await request(app).post('/api/ai/release-notes').set(cookieFor(otherUser)).send({})).body.reviewCount).toBe(
       0,
     )
+  })
+
+  it('runs AI Review Lab, saves to history, and supports Autofix and Deep Explain', async () => {
+    const lab = await request(app)
+      .post('/api/ai/lab/review')
+      .set(auth)
+      .send({ title: 'SQL check', code: 'const q = "SELECT " + email', focus: 'security', saveToHistory: true })
+    expect(lab.status).toBe(200)
+    expect(lab.body.verdict).toBe('request_changes')
+    expect(lab.body.savedReviewId).toBeTruthy()
+
+    const sec = await request(app).post('/api/ai/lab/security').set(auth).send({ code: 'const q = "SELECT " + email' })
+    expect(sec.status).toBe(200)
+    expect(sec.body.vulnerabilities[0].cwe).toBe('CWE-89')
+
+    const tests = await request(app)
+      .post('/api/ai/lab/tests')
+      .set(auth)
+      .send({ code: 'function login(email) { return email }', framework: 'pytest' })
+    expect(tests.status).toBe(200)
+    expect(tests.body.framework).toBe('pytest')
+
+    const autofix = await request(app).post(`/api/reviews/${lab.body.savedReviewId}/autofix`).set(auth).send({})
+    expect(autofix.status).toBe(200)
+    expect(autofix.body.patch).toContain('+++ b/src/app.ts')
+
+    const explain = await request(app)
+      .post(`/api/reviews/${lab.body.savedReviewId}/explain`)
+      .set(auth)
+      .send({ commentIndex: 0 })
+    expect(explain.status).toBe(200)
+    expect(explain.body.rootCause).toBe('Missing null guard.')
+
+    expect(
+      (await request(app).post(`/api/reviews/${lab.body.savedReviewId}/explain`).set(auth).send({ commentIndex: 99 }))
+        .status,
+    ).toBe(400)
+    expect(
+      (await request(app).post(`/api/reviews/${lab.body.savedReviewId}/autofix`).set(cookieFor(otherUser)).send({}))
+        .status,
+    ).toBe(404)
+    expect((await request(app).post('/api/ai/lab/review').set(auth).send({ code: 'short' })).status).toBe(400)
+    expect((await request(app).post('/api/ai/lab/security').set(auth).send({ code: 'short' })).status).toBe(400)
+    expect((await request(app).post('/api/ai/lab/tests').set(auth).send({ code: 'short' })).status).toBe(400)
+
+    const noLlmApp = createApp({
+      webhooks,
+      store,
+      auth: authProvider,
+      sessionSecret: SESSION_SECRET,
+      log: silentLogger,
+    })
+    expect(
+      (await request(noLlmApp).post('/api/ai/lab/review').set(auth).send({ code: 'const a = 1; const b = 2;' })).status,
+    ).toBe(503)
+    expect(
+      (await request(noLlmApp).post('/api/ai/lab/security').set(auth).send({ code: 'const a = 1; const b = 2;' }))
+        .status,
+    ).toBe(503)
+    expect(
+      (await request(noLlmApp).post('/api/ai/lab/tests').set(auth).send({ code: 'const a = 1; const b = 2;' })).status,
+    ).toBe(503)
+    expect(
+      (await request(noLlmApp).post(`/api/reviews/${lab.body.savedReviewId}/autofix`).set(auth).send({})).status,
+    ).toBe(503)
+    expect(
+      (
+        await request(noLlmApp)
+          .post(`/api/reviews/${lab.body.savedReviewId}/explain`)
+          .set(auth)
+          .send({ commentIndex: 0 })
+      ).status,
+    ).toBe(503)
+    expect(
+      (
+        await request(app)
+          .post(`/api/reviews/${lab.body.savedReviewId}/explain`)
+          .set(cookieFor(otherUser))
+          .send({ commentIndex: 0 })
+      ).status,
+    ).toBe(404)
   })
 
   it('returns statistics', async () => {

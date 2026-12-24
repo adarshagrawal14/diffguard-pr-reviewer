@@ -1,6 +1,24 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod'
+import {
+  autofixResultSchema,
+  buildAutofixPrompt,
+  buildDeepExplainPrompt,
+  buildLabReviewPrompt,
+  buildSecurityAuditPrompt,
+  buildTestGenPrompt,
+  explainRequestSchema,
+  explainResultSchema,
+  labReviewRequestSchema,
+  labReviewResultSchema,
+  riskFromScore,
+  securityAuditRequestSchema,
+  securityAuditResultSchema,
+  testGenRequestSchema,
+  testGenResultSchema,
+} from '../review/aiFeatures.js'
+import { fingerprint } from '../review/validate.js'
 import type { AuthProvider } from '../auth/github.js'
 import {
   clearCookie,
@@ -269,7 +287,19 @@ export function apiRouter({ store, auth, sessionSecret, log, llm, aiMeta }: ApiD
       enabled: Boolean(llm?.ask),
       maxDiffChars: aiMeta?.maxDiffChars ?? 300_000,
       reviewConcurrency: aiMeta?.reviewConcurrency ?? 2,
-      capabilities: ['inline-review', 'risk-scoring', 'suggested-fixes', 'ask-pr', 'workspace-brief', 'release-notes'],
+      capabilities: [
+        'inline-review',
+        'risk-scoring',
+        'suggested-fixes',
+        'live-diff-lab',
+        'security-audit',
+        'test-generator',
+        'autofix-patch',
+        'deep-explain',
+        'ask-pr',
+        'workspace-brief',
+        'release-notes',
+      ],
     })
   })
 
@@ -395,6 +425,149 @@ ${buildWorkspaceDigestContext(reviews, user.login)}`,
     } catch (e) {
       log.warn('AI workspace chat failed', { error: e instanceof Error ? e.message : String(e) })
       res.status(502).json({ error: 'AI assistant failed to respond' })
+    }
+  })
+
+  router.post('/ai/lab/review', async (req, res) => {
+    const user = res.locals['user'] as SessionUser
+    if (!llm?.generateJson) {
+      res.status(503).json({ error: 'AI Review Lab is not configured on this server' })
+      return
+    }
+    const parsed = labReviewRequestSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide at least 10 characters of code or diff to review' })
+      return
+    }
+    const started = Date.now()
+    try {
+      const out = await llm.generateJson(buildLabReviewPrompt(parsed.data.code, parsed.data.focus, parsed.data.title))
+      const result = labReviewResultSchema.parse(out.data)
+      const riskLevel = result.riskLevel ?? riskFromScore(result.riskScore)
+      let savedReviewId: string | undefined
+
+      if (parsed.data.saveToHistory) {
+        const key = {
+          owner: user.login,
+          repo: 'ai-review-lab',
+          prNumber: Math.floor(Date.now() / 1000) % 1_000_000,
+          headSha: randomUUID().replace(/-/g, '').slice(0, 12),
+        }
+        const title = parsed.data.title || `Lab Review (${parsed.data.focus})`
+        const rec = await store.claim(key, { prTitle: title, prUrl: '#/lab', author: user.login })
+        if (rec) {
+          await store.update(rec.id, {
+            status: 'completed',
+            filesReviewed: 1,
+            filesSkipped: 0,
+            chunks: 1,
+            droppedChunks: 0,
+            comments: result.comments.map((c) => ({ ...c, fingerprint: fingerprint(c.path, c.body) })),
+            model: llm.model,
+            inputTokens: out.usage.inputTokens,
+            outputTokens: out.usage.outputTokens,
+            riskLevel,
+            riskReason: result.riskReason,
+            highlights: result.highlights,
+            summary: `### 🤖 Live Diff Review (${result.verdict.replace('_', ' ').toUpperCase()})\nRisk score: ${Math.round(result.riskScore)}/100\n\n${result.summary}`,
+            finishedAt: new Date(),
+            durationMs: Date.now() - started,
+          })
+          savedReviewId = rec.id
+        }
+      }
+
+      res.json({ ...result, riskLevel, savedReviewId, usage: out.usage })
+    } catch (e) {
+      log.warn('Lab review failed', { error: e instanceof Error ? e.message : String(e) })
+      res.status(502).json({ error: 'AI Review Lab failed to analyze this snippet' })
+    }
+  })
+
+  router.post('/ai/lab/security', async (req, res) => {
+    if (!llm?.generateJson) {
+      res.status(503).json({ error: 'Security Audit is not configured on this server' })
+      return
+    }
+    const parsed = securityAuditRequestSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide at least 10 characters of code or diff to audit' })
+      return
+    }
+    try {
+      const out = await llm.generateJson(buildSecurityAuditPrompt(parsed.data.code))
+      const result = securityAuditResultSchema.parse(out.data)
+      res.json({ ...result, usage: out.usage })
+    } catch (e) {
+      log.warn('Security audit failed', { error: e instanceof Error ? e.message : String(e) })
+      res.status(502).json({ error: 'AI Security Audit failed to complete' })
+    }
+  })
+
+  router.post('/ai/lab/tests', async (req, res) => {
+    if (!llm?.generateJson) {
+      res.status(503).json({ error: 'Test Generator is not configured on this server' })
+      return
+    }
+    const parsed = testGenRequestSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide at least 10 characters of code or diff to generate tests' })
+      return
+    }
+    try {
+      const out = await llm.generateJson(buildTestGenPrompt(parsed.data.code, parsed.data.framework))
+      const result = testGenResultSchema.parse(out.data)
+      res.json({ ...result, framework: parsed.data.framework, usage: out.usage })
+    } catch (e) {
+      log.warn('Test generation failed', { error: e instanceof Error ? e.message : String(e) })
+      res.status(502).json({ error: 'AI Test Generator failed to complete' })
+    }
+  })
+
+  router.post('/reviews/:id/autofix', async (req, res) => {
+    const user = res.locals['user'] as SessionUser
+    const review = await store.get(String(req.params['id']))
+    if (!review || !canAccess(review, user.login)) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    if (!llm?.generateJson) {
+      res.status(503).json({ error: 'AI Autofix is not configured on this server' })
+      return
+    }
+    try {
+      const out = await llm.generateJson(buildAutofixPrompt(review))
+      const result = autofixResultSchema.parse(out.data)
+      res.json({ ...result, usage: out.usage })
+    } catch (e) {
+      log.warn('Autofix generation failed', { reviewId: review.id, error: e instanceof Error ? e.message : String(e) })
+      res.status(502).json({ error: 'AI Autofix failed to generate a patch' })
+    }
+  })
+
+  router.post('/reviews/:id/explain', async (req, res) => {
+    const user = res.locals['user'] as SessionUser
+    const review = await store.get(String(req.params['id']))
+    if (!review || !canAccess(review, user.login)) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    if (!llm?.generateJson) {
+      res.status(503).json({ error: 'Deep Explain is not configured on this server' })
+      return
+    }
+    const parsed = explainRequestSchema.safeParse(req.body)
+    if (!parsed.success || parsed.data.commentIndex >= review.comments.length) {
+      res.status(400).json({ error: 'Invalid finding index' })
+      return
+    }
+    try {
+      const out = await llm.generateJson(buildDeepExplainPrompt(review, parsed.data.commentIndex))
+      const result = explainResultSchema.parse(out.data)
+      res.json({ ...result, usage: out.usage })
+    } catch (e) {
+      log.warn('Deep explain failed', { reviewId: review.id, error: e instanceof Error ? e.message : String(e) })
+      res.status(502).json({ error: 'AI Deep Explain failed to respond' })
     }
   })
 

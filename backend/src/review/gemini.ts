@@ -1,4 +1,13 @@
-import type { LlmChatInput, LlmChatOutput, LlmReviewInput, LlmReviewOutput, LlmReviewer, RiskLevel } from './types.js'
+import type {
+  LlmChatInput,
+  LlmChatOutput,
+  LlmJsonInput,
+  LlmJsonOutput,
+  LlmReviewInput,
+  LlmReviewOutput,
+  LlmReviewer,
+  RiskLevel,
+} from './types.js'
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
 
@@ -204,6 +213,39 @@ export class GeminiReviewer implements LlmReviewer {
 
     return {
       answer: answer || 'I could not generate an answer for that question. Try rephrasing it.',
+      usage: {
+        inputTokens: data?.usageMetadata?.promptTokenCount ?? 0,
+        outputTokens: data?.usageMetadata?.candidatesTokenCount ?? 0,
+      },
+    }
+  }
+
+  async generateJson(input: LlmJsonInput): Promise<LlmJsonOutput> {
+    const data = await this.postGenerateContent({
+      systemInstruction: { parts: [{ text: input.system }] },
+      contents: [{ role: 'user', parts: [{ text: input.user }] }],
+      generationConfig: {
+        maxOutputTokens: input.maxOutputTokens ?? 2048,
+        responseMimeType: 'application/json',
+        responseSchema: input.responseSchema,
+      },
+    })
+
+    const parts = data?.candidates?.[0]?.content?.parts ?? []
+    const text = parts
+      .map((p) => p.text ?? '')
+      .join('')
+      .trim()
+
+    let parsed: unknown
+    try {
+      parsed = text ? (JSON.parse(text) as unknown) : {}
+    } catch {
+      throw new Error('Gemini returned malformed JSON output')
+    }
+
+    return {
+      data: parsed,
       usage: {
         inputTokens: data?.usageMetadata?.promptTokenCount ?? 0,
         outputTokens: data?.usageMetadata?.candidatesTokenCount ?? 0,

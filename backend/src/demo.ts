@@ -49,6 +49,119 @@ const demoLlm: LlmReviewer = {
       usage: { inputTokens: 210, outputTokens: 38 },
     }
   },
+  async generateJson({ system }) {
+    if (system.includes('AI Review Lab')) {
+      return {
+        data: {
+          verdict: 'request_changes',
+          riskScore: 84,
+          riskLevel: 'high',
+          riskReason: 'Detected potential injection/race condition risk on hot execution path.',
+          highlights: ['Modified request handling logic', 'Added unguarded state or query operation'],
+          summary: 'The snippet introduces a high-severity defect that should be resolved before merging.',
+          comments: [
+            {
+              path: 'src/auth.ts',
+              line: 4,
+              severity: 'critical',
+              body: 'User-controlled input or mutable state is used without validation or guarding.',
+              suggestionCode: 'const rows = await db.query("SELECT * FROM users WHERE email = $1", [email])',
+            },
+            {
+              path: 'src/auth.ts',
+              line: 7,
+              severity: 'warning',
+              body: 'Missing explicit error handling and null check before returning the response.',
+              suggestionCode: 'if (!rows[0]) return res.status(401).json({ error: "Invalid credentials" })',
+            },
+          ],
+        },
+        usage: { inputTokens: 420, outputTokens: 165 },
+      }
+    }
+    if (system.includes('application security auditor')) {
+      return {
+        data: {
+          threatLevel: 'critical',
+          summary: 'Found 2 OWASP/CWE security issues requiring immediate remediation before deployment.',
+          vulnerabilities: [
+            {
+              cwe: 'CWE-89',
+              title: 'SQL Injection via String Interpolation',
+              severity: 'critical',
+              location: 'src/auth.ts:4',
+              exploitScenario:
+                "An attacker supplies `admin'--` as the email parameter to bypass password verification.",
+              remediation: 'Use parameterised queries with bound placeholders instead of template interpolation.',
+              patchedCode: 'const user = await db.query("SELECT id, hash FROM users WHERE email = $1", [email])',
+            },
+            {
+              cwe: 'CWE-209',
+              title: 'Unchecked Null Dereference & Error Exposure',
+              severity: 'warning',
+              location: 'src/auth.ts:7',
+              exploitScenario: 'Malformed inputs trigger unhandled exceptions leaking stack traces to callers.',
+              remediation: 'Validate inputs with Zod and return generic 401/400 error payloads.',
+            },
+          ],
+        },
+        usage: { inputTokens: 460, outputTokens: 190 },
+      }
+    }
+    if (system.includes('staff QA engineer')) {
+      return {
+        data: {
+          framework: 'vitest',
+          testCode: `import { describe, expect, it } from 'vitest'\n\ndescribe('reviewed handler', () => {\n  it('rejects empty input safely', async () => {\n    expect(() => handleInput('')).toThrow()\n  })\n\n  it('neutralizes SQL injection payloads', async () => {\n    const res = await handleInput("admin' OR 1=1 --")\n    expect(res.authorized).toBe(false)\n  })\n})`,
+          scenarios: [
+            {
+              name: 'Empty or missing input',
+              kind: 'edge-case',
+              description: 'Ensures empty payloads return 400 safely.',
+            },
+            {
+              name: 'Injection payload',
+              kind: 'security',
+              description: 'Verifies untrusted SQL/control characters are escaped.',
+            },
+            {
+              name: 'Upstream failure path',
+              kind: 'failure-path',
+              description: 'Confirms errors are handled without leaks.',
+            },
+          ],
+        },
+        usage: { inputTokens: 380, outputTokens: 140 },
+      }
+    }
+    if (system.includes('minimal unified git diff patch')) {
+      return {
+        data: {
+          patch: `--- a/src/app.ts\n+++ b/src/app.ts\n@@ -10,4 +10,5 @@\n-  const host = process.env.HOST\n+  const host = process.env.HOST ?? 'localhost'\n+  if (!host) throw new Error('HOST is required')`,
+          checklist: [
+            'Apply patch with `git apply fix.patch`',
+            'Run unit and integration tests (`npm test`)',
+            'Verify null/undefined edge cases manually',
+          ],
+        },
+        usage: { inputTokens: 340, outputTokens: 98 },
+      }
+    }
+    return {
+      data: {
+        rootCause:
+          'A value that can be undefined or attacker-controlled flows into a critical sink without validation.',
+        impact: 'In production this can trigger unhandled 500 crashes, corrupted state, or unauthorized access.',
+        fixSteps: [
+          'Validate or guard the input at the boundary before using it.',
+          'Add an explicit fallback or early return with a safe error response.',
+          'Add a regression unit test covering the failing case.',
+        ],
+        exampleCode: 'if (!value) {\n  return res.status(400).json({ error: "Missing required value" })\n}',
+      },
+      usage: { inputTokens: 290, outputTokens: 112 },
+    }
+  },
 }
 
 // Webhook deliveries are rejected in demo mode (nobody knows this random secret).

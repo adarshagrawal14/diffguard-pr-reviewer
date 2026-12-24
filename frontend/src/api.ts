@@ -93,6 +93,65 @@ export interface ReleaseNotesResponse {
   usage: { inputTokens: number; outputTokens: number }
 }
 
+export type LabFocus = 'all' | 'security' | 'performance' | 'concurrency' | 'reliability'
+export type TestFramework = 'vitest' | 'jest' | 'pytest' | 'go'
+
+export interface LabReviewResponse {
+  verdict: 'approve' | 'comment' | 'request_changes'
+  riskScore: number
+  riskLevel: RiskLevel
+  riskReason: string
+  highlights: string[]
+  summary: string
+  comments: ReviewComment[]
+  savedReviewId?: string
+  usage: { inputTokens: number; outputTokens: number }
+}
+
+export interface SecurityVulnerability {
+  cwe: string
+  title: string
+  severity: Severity
+  location: string
+  exploitScenario: string
+  remediation: string
+  patchedCode?: string
+}
+
+export interface SecurityAuditResponse {
+  threatLevel: 'none' | 'low' | 'medium' | 'high' | 'critical'
+  summary: string
+  vulnerabilities: SecurityVulnerability[]
+  usage: { inputTokens: number; outputTokens: number }
+}
+
+export interface TestScenario {
+  name: string
+  kind: 'edge-case' | 'failure-path' | 'security' | 'regression'
+  description: string
+}
+
+export interface TestGenResponse {
+  framework: TestFramework
+  testCode: string
+  scenarios: TestScenario[]
+  usage: { inputTokens: number; outputTokens: number }
+}
+
+export interface AutofixResponse {
+  patch: string
+  checklist: string[]
+  usage: { inputTokens: number; outputTokens: number }
+}
+
+export interface DeepExplainResponse {
+  rootCause: string
+  impact: string
+  fixSteps: string[]
+  exampleCode: string
+  usage: { inputTokens: number; outputTokens: number }
+}
+
 export interface ReviewPage {
   total: number
   page: number
@@ -147,6 +206,13 @@ export const api = {
   aiInsights: () => post<AiInsightsResponse>('/api/ai/insights', {}),
   aiReleaseNotes: (repo?: string) => post<ReleaseNotesResponse>('/api/ai/release-notes', repo ? { repo } : {}),
   aiChat: (question: string, history: ChatMessage[]) => post<AskResponse>('/api/ai/chat', { question, history }),
+  labReview: (input: { title?: string; code: string; focus: LabFocus; saveToHistory: boolean }) =>
+    post<LabReviewResponse>('/api/ai/lab/review', input),
+  labSecurity: (code: string) => post<SecurityAuditResponse>('/api/ai/lab/security', { code }),
+  labTests: (code: string, framework: TestFramework) => post<TestGenResponse>('/api/ai/lab/tests', { code, framework }),
+  autofix: (id: string) => post<AutofixResponse>(`/api/reviews/${encodeURIComponent(id)}/autofix`, {}),
+  explain: (id: string, commentIndex: number) =>
+    post<DeepExplainResponse>(`/api/reviews/${encodeURIComponent(id)}/explain`, { commentIndex }),
   reviews: (params: { page: number; status?: string; repo?: string }) => {
     const q = new URLSearchParams({ page: String(params.page), limit: '15' })
     if (params.status) q.set('status', params.status)

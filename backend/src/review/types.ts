@@ -79,10 +79,24 @@ export interface LlmChatOutput {
   usage: LlmUsage
 }
 
+export interface LlmJsonInput {
+  system: string
+  user: string
+  responseSchema: Record<string, unknown>
+  maxOutputTokens?: number
+}
+
+export interface LlmJsonOutput {
+  data: unknown
+  usage: LlmUsage
+}
+
 /** Anything that can review one chunk of a diff. Faked in tests. */
 export interface LlmReviewer {
   readonly model: string
   review(input: LlmReviewInput): Promise<LlmReviewOutput>
   /** Optional interactive Q&A capability for the dashboard's "Ask AI" panel. */
   ask?(input: LlmChatInput): Promise<LlmChatOutput>
+  /** Optional structured JSON generation for AI Review Lab, Autofix, and Deep Explain. */
+  generateJson?(input: LlmJsonInput): Promise<LlmJsonOutput>
 }

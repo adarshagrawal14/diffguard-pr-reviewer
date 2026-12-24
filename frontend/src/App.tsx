@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, GITHUB_LOGIN_URL, UnauthorizedError, type AuthUser } from './api'
+import { AiLab } from './pages/AiLab'
 import { AiStudio } from './pages/AiStudio'
 import { Overview } from './pages/Overview'
 import { ReviewDetail } from './pages/ReviewDetail'
 import { Reviews } from './pages/Reviews'
 
-type Route = { name: 'overview' } | { name: 'reviews' } | { name: 'ai' } | { name: 'detail'; id: string }
+type Route =
+  { name: 'overview' } | { name: 'reviews' } | { name: 'ai' } | { name: 'lab' } | { name: 'detail'; id: string }
 
 function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, '')
@@ -13,6 +15,7 @@ function parseRoute(hash: string): Route {
   if (detail) return { name: 'detail', id: decodeURIComponent(detail[1]!) }
   if (path === '/reviews') return { name: 'reviews' }
   if (path === '/ai') return { name: 'ai' }
+  if (path === '/lab') return { name: 'lab' }
   return { name: 'overview' }
 }
 
@@ -146,6 +149,24 @@ function SparkleIcon() {
   )
 }
 
+function LabIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      aria-hidden="true"
+    >
+      <path d="M9 3h6" strokeLinecap="round" />
+      <path d="M10 3v6.5L5.2 18a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 9.5V3" strokeLinejoin="round" />
+      <path d="M8.5 14h7" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 function Login({ error }: { error: string | null }) {
   return (
     <div className="login-split">
@@ -274,6 +295,10 @@ export default function App() {
               <SparkleIcon />
               <span>AI Studio</span>
             </a>
+            <a href="#/lab" aria-current={route.name === 'lab' ? 'page' : undefined}>
+              <LabIcon />
+              <span>AI Review Lab</span>
+            </a>
           </nav>
         </div>
 
@@ -311,6 +336,7 @@ export default function App() {
         {route.name === 'overview' && <Overview onUnauthorized={onUnauthorized} />}
         {route.name === 'reviews' && <Reviews onUnauthorized={onUnauthorized} />}
         {route.name === 'ai' && <AiStudio onUnauthorized={onUnauthorized} />}
+        {route.name === 'lab' && <AiLab onUnauthorized={onUnauthorized} />}
         {route.name === 'detail' && <ReviewDetail id={route.id} onUnauthorized={onUnauthorized} />}
       </main>
     </div>

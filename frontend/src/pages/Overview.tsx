@@ -82,6 +82,9 @@ export function Overview({ onUnauthorized }: { onUnauthorized: () => void }) {
           </p>
         </div>
         <div className="ai-banner-actions">
+          <a href="#/lab" className="prompt-chip ai-banner-secondary">
+            AI Review Lab
+          </a>
           <a href="#/ai" className="ask-submit ai-banner-btn">
             Launch AI Studio
           </a>
