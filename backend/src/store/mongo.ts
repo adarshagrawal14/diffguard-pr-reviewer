@@ -15,6 +15,7 @@ const commentSchema = new Schema(
     line: { type: Number, required: true },
     severity: { type: String, enum: ['critical', 'warning', 'suggestion'], required: true },
     body: { type: String, required: true },
+    suggestionCode: String,
     fingerprint: { type: String, required: true },
   },
   { _id: false },
@@ -39,6 +40,9 @@ const reviewSchema = new Schema({
   model: { type: String, default: '' },
   inputTokens: { type: Number, default: 0 },
   outputTokens: { type: Number, default: 0 },
+  riskLevel: { type: String, enum: ['low', 'medium', 'high'] },
+  riskReason: String,
+  highlights: { type: [String], default: undefined },
   summary: String,
   startedAt: { type: Date, required: true },
   finishedAt: Date,
@@ -69,9 +73,18 @@ const FRESH_FIELDS = {
   model: '',
   inputTokens: 0,
   outputTokens: 0,
+  riskLevel: null,
+  riskReason: null,
+  highlights: [],
   summary: null,
   finishedAt: null,
   durationMs: null,
+}
+
+function userScopeFilter(userLogin: string): Record<string, unknown> {
+  const escaped = userLogin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = new RegExp(`^${escaped}$`, 'i')
+  return { $or: [{ owner: match }, { author: match }] }
 }
 
 export class MongoReviewStore implements ReviewStore {
@@ -115,7 +128,7 @@ export class MongoReviewStore implements ReviewStore {
   }
 
   async list(query: ListQuery): Promise<{ items: ReviewRecord[]; total: number }> {
-    const filter: Record<string, unknown> = {}
+    const filter: Record<string, unknown> = query.userLogin ? userScopeFilter(query.userLogin) : {}
     if (query.repo) {
       const [owner, repo] = query.repo.split('/')
       filter['owner'] = owner
@@ -135,8 +148,9 @@ export class MongoReviewStore implements ReviewStore {
     return doc ? toRecord(doc as unknown as ReviewDoc) : null
   }
 
-  async recent(limit: number): Promise<ReviewRecord[]> {
-    const docs = await ReviewModel.find().sort({ startedAt: -1 }).limit(limit).lean()
+  async recent(limit: number, userLogin?: string): Promise<ReviewRecord[]> {
+    const filter = userLogin ? userScopeFilter(userLogin) : {}
+    const docs = await ReviewModel.find(filter).sort({ startedAt: -1 }).limit(limit).lean()
     return docs.map((d) => toRecord(d as unknown as ReviewDoc))
   }
 }

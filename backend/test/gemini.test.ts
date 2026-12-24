@@ -105,6 +105,67 @@ describe('GeminiReviewer', () => {
     expect(out.comments).toEqual(comments)
   })
 
+  it('parses riskLevel, riskReason, highlights, and suggestionCode from submit_review', async () => {
+    const comments = [
+      {
+        path: 'a.ts',
+        line: 3,
+        severity: 'critical',
+        body: 'Guard null user.',
+        suggestionCode: 'if (!user) return null',
+      },
+    ]
+    const { reviewer } = reviewerReturning([
+      {
+        body: geminiResponse([
+          {
+            functionCall: {
+              name: 'submit_review',
+              args: {
+                riskLevel: 'high',
+                riskReason: 'Unchecked null access.',
+                highlights: ['Changed session lookup', '  ', 'Removed fallback'],
+                comments,
+              },
+            },
+          },
+        ]),
+      },
+    ])
+
+    const out = await reviewer.review({ system: 's', user: 'u' })
+    expect(out.riskLevel).toBe('high')
+    expect(out.riskReason).toBe('Unchecked null access.')
+    expect(out.highlights).toEqual(['Changed session lookup', 'Removed fallback'])
+    expect(out.comments).toEqual(comments)
+  })
+
+  it('answers follow-up questions via ask() using conversation roles', async () => {
+    const { reviewer, captured } = reviewerReturning([
+      {
+        body: geminiResponse([{ text: 'Fix the null check first.' }], {
+          promptTokenCount: 120,
+          candidatesTokenCount: 8,
+        }),
+      },
+    ])
+
+    const res = await reviewer.ask({
+      system: 'CONTEXT',
+      messages: [
+        { role: 'user', content: 'Hi' },
+        { role: 'assistant', content: 'Hello' },
+        { role: 'user', content: 'What first?' },
+      ],
+    })
+    expect(res).toEqual({ answer: 'Fix the null check first.', usage: { inputTokens: 120, outputTokens: 8 } })
+    expect(captured[0]!.body['contents']).toEqual([
+      { role: 'user', parts: [{ text: 'Hi' }] },
+      { role: 'model', parts: [{ text: 'Hello' }] },
+      { role: 'user', parts: [{ text: 'What first?' }] },
+    ])
+  })
+
   it('surfaces non-retryable and exhausted API errors', async () => {
     const { reviewer, captured } = reviewerReturning(
       [{ body: { error: { message: 'API key not valid' } }, status: 400 }],

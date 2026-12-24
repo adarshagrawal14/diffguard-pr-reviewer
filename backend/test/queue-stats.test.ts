@@ -97,6 +97,9 @@ describe('computeStats', () => {
       avgDurationMs: 2000, // only completed reviews count
     })
     expect(stats.bySeverity).toEqual({ critical: 1, warning: 1, suggestion: 1 })
+    expect(stats.byRisk).toEqual({ high: 1, medium: 0, low: 1 })
+    expect(stats.healthScore).toBeGreaterThanOrEqual(12)
+    expect(stats.healthScore).toBeLessThanOrEqual(100)
     expect(stats.byRepo).toEqual([
       { repo: 'acme/widgets', reviews: 3, comments: 2 },
       { repo: 'acme/gadgets', reviews: 1, comments: 1 },

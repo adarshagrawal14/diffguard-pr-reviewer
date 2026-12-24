@@ -2,6 +2,8 @@ import { Webhooks } from '@octokit/webhooks'
 import request from 'supertest'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from '../src/app.js'
+import type { AuthProvider } from '../src/auth/github.js'
+import { OAUTH_STATE_COOKIE, SESSION_COOKIE, signSession, type SessionUser } from '../src/auth/session.js'
 import { registerHandlers } from '../src/github/webhooks.js'
 import { silentLogger } from '../src/log.js'
 import { JobQueue } from '../src/queue.js'
@@ -9,7 +11,24 @@ import { MemoryReviewStore } from '../src/store/memory.js'
 import { fakeGitHub, fakeLlm, usage, type FakeGitHub } from './helpers.js'
 
 const SECRET = 'test-webhook-secret'
-const TOKEN = 'dashboard-token-1234567890'
+const SESSION_SECRET = 'test-session-secret-1234567890'
+const APP_URL = 'http://localhost:5173'
+const adarshUser: SessionUser = {
+  login: 'adarsh',
+  name: 'Adarsh',
+  avatarUrl: 'https://avatars.githubusercontent.com/u/1',
+  profileUrl: 'https://github.com/adarsh',
+}
+const otherUser: SessionUser = {
+  login: 'stranger',
+  name: 'Stranger',
+  avatarUrl: '',
+  profileUrl: 'https://github.com/stranger',
+}
+
+function cookieFor(user: SessionUser) {
+  return { cookie: `${SESSION_COOKIE}=${encodeURIComponent(signSession(user, SESSION_SECRET))}` }
+}
 
 function pullRequestPayload(action: string, over: Record<string, unknown> = {}) {
   return {
@@ -36,6 +55,8 @@ let queue: JobQueue
 let github: FakeGitHub
 let installationsRequested: number[]
 let app: ReturnType<typeof createApp>
+let authProvider: AuthProvider
+let llm: ReturnType<typeof fakeLlm>
 
 beforeEach(() => {
   webhooks = new Webhooks({ secret: SECRET })
@@ -43,16 +64,45 @@ beforeEach(() => {
   queue = new JobQueue(2, silentLogger)
   github = fakeGitHub()
   installationsRequested = []
+  llm = Object.assign(
+    fakeLlm(() => ({
+      comments: [
+        {
+          path: 'src/app.ts',
+          line: 12,
+          severity: 'warning',
+          body: 'HOST may be undefined.',
+          suggestionCode: 'const host = process.env.HOST ?? "localhost"',
+        },
+      ],
+      riskLevel: 'medium' as const,
+      riskReason: 'HOST fallback missing.',
+      highlights: ['Added host configuration'],
+      usage,
+    })),
+    {
+      ask: async ({ messages }: { system: string; messages: { role: string; content: string }[] }) => {
+        if (messages.at(-1)?.content === 'fail') throw new Error('boom')
+        return { answer: 'Add a default fallback for HOST.', usage: { inputTokens: 50, outputTokens: 12 } }
+      },
+    },
+  )
+  authProvider = {
+    appUrl: APP_URL,
+    callbackPath: '/api/auth/github/callback',
+    authorizationUrl: (state) => `https://github.com/login/oauth/authorize?state=${state}`,
+    exchangeCodeForUser: async (code) => {
+      if (code === 'boom') throw new Error('bad code')
+      return adarshUser
+    },
+  }
   registerHandlers(webhooks, {
     getGitHub: async (id) => {
       installationsRequested.push(id)
       return github
     },
     review: {
-      llm: fakeLlm(() => ({
-        comments: [{ path: 'src/app.ts', line: 12, severity: 'warning', body: 'HOST may be undefined.' }],
-        usage,
-      })),
+      llm,
       store,
       log: silentLogger,
       maxDiffChars: 300_000,
@@ -60,7 +110,7 @@ beforeEach(() => {
     queue,
     log: silentLogger,
   })
-  app = createApp({ webhooks, store, dashboardToken: TOKEN, log: silentLogger })
+  app = createApp({ webhooks, store, auth: authProvider, sessionSecret: SESSION_SECRET, log: silentLogger, llm })
 })
 
 async function deliver(event: string, payload: unknown, opts: { signature?: string; delivery?: string } = {}) {
@@ -153,8 +203,60 @@ describe('POST /webhook', () => {
   })
 })
 
+describe('dashboard auth', () => {
+  it('redirects login to GitHub and sets an HttpOnly state cookie', async () => {
+    const res = await request(app).get('/api/auth/github/login')
+    expect(res.status).toBe(302)
+    expect(res.headers['location']).toContain('https://github.com/login/oauth/authorize?state=')
+    expect(String(res.headers['set-cookie'])).toContain(`${OAUTH_STATE_COOKIE}=`)
+    expect(String(res.headers['set-cookie'])).toContain('HttpOnly')
+  })
+
+  it('completes OAuth callback, sets session cookie, and serves /api/auth/me', async () => {
+    const res = await request(app)
+      .get('/api/auth/github/callback?code=good&state=abc')
+      .set('cookie', `${OAUTH_STATE_COOKIE}=abc`)
+    expect(res.status).toBe(302)
+    expect(res.headers['location']).toBe(`${APP_URL}/`)
+    const cookies = res.headers['set-cookie'] as unknown as string[]
+    const sessionCookie = cookies.find((c) => c.startsWith(`${SESSION_COOKIE}=`))!
+    expect(sessionCookie).toContain('HttpOnly')
+
+    const me = await request(app).get('/api/auth/me').set('cookie', sessionCookie.split(';')[0]!)
+    expect(me.status).toBe(200)
+    expect(me.body.user).toEqual(adarshUser)
+  })
+
+  it('handles cancelled, invalid-state, and failed OAuth callbacks', async () => {
+    const cancelled = await request(app).get('/api/auth/github/callback?error=access_denied')
+    expect(cancelled.headers['location']).toBe(`${APP_URL}/?auth_error=cancelled`)
+
+    const badState = await request(app)
+      .get('/api/auth/github/callback?code=good&state=wrong')
+      .set('cookie', `${OAUTH_STATE_COOKIE}=right`)
+    expect(badState.headers['location']).toBe(`${APP_URL}/?auth_error=invalid_state`)
+
+    const failed = await request(app)
+      .get('/api/auth/github/callback?code=boom&state=ok')
+      .set('cookie', `${OAUTH_STATE_COOKIE}=ok`)
+    expect(failed.headers['location']).toBe(`${APP_URL}/?auth_error=oauth_failed`)
+  })
+
+  it('supports demo login when demoUser is configured and clears session on logout', async () => {
+    authProvider.demoUser = adarshUser
+    const res = await request(app).get('/api/auth/github/login')
+    expect(res.status).toBe(302)
+    expect(res.headers['location']).toBe(`${APP_URL}/`)
+    expect(String(res.headers['set-cookie'])).toContain(`${SESSION_COOKIE}=`)
+
+    const logout = await request(app).post('/api/auth/logout')
+    expect(logout.status).toBe(200)
+    expect(String(logout.headers['set-cookie'])).toContain('Max-Age=0')
+  })
+})
+
 describe('dashboard API', () => {
-  const auth = { authorization: `Bearer ${TOKEN}` }
+  const auth = cookieFor(adarshUser)
 
   async function seed() {
     await deliver('pull_request', pullRequestPayload('opened'))
@@ -162,12 +264,20 @@ describe('dashboard API', () => {
     return (await store.list({ limit: 1, skip: 0 })).items[0]!
   }
 
-  it('requires the dashboard token', async () => {
-    for (const path of ['/api/stats', '/api/reviews', '/api/reviews/abc']) {
+  it('requires a valid session cookie', async () => {
+    for (const path of ['/api/auth/me', '/api/stats', '/api/reviews', '/api/reviews/abc']) {
       expect((await request(app).get(path)).status).toBe(401)
-      expect((await request(app).get(path).set('authorization', 'Bearer wrong-token-value')).status).toBe(401)
-      expect((await request(app).get(path).set('authorization', TOKEN)).status).toBe(401)
+      expect((await request(app).get(path).set('cookie', `${SESSION_COOKIE}=tampered.token`)).status).toBe(401)
     }
+  })
+
+  it('isolates stats, lists, and details to the signed-in GitHub account', async () => {
+    const review = await seed()
+    const otherAuth = cookieFor(otherUser)
+
+    expect((await request(app).get('/api/stats').set(otherAuth)).body.totals.reviews).toBe(0)
+    expect((await request(app).get('/api/reviews').set(otherAuth)).body.total).toBe(0)
+    expect((await request(app).get(`/api/reviews/${review.id}`).set(otherAuth)).status).toBe(404)
   })
 
   it('lists reviews without comment bodies but with a count', async () => {
@@ -197,6 +307,66 @@ describe('dashboard API', () => {
     expect(res.status).toBe(200)
     expect(res.body.comments[0]).toMatchObject({ path: 'src/app.ts', line: 12, severity: 'warning' })
     expect((await request(app).get('/api/reviews/nope').set(auth)).status).toBe(404)
+  })
+
+  it('answers follow-up questions via POST /api/reviews/:id/ask with scoping and validation', async () => {
+    const review = await seed()
+    const ok = await request(app)
+      .post(`/api/reviews/${review.id}/ask`)
+      .set(auth)
+      .send({ question: 'What should I fix first?' })
+    expect(ok.status).toBe(200)
+    expect(ok.body).toEqual({
+      answer: 'Add a default fallback for HOST.',
+      usage: { inputTokens: 50, outputTokens: 12 },
+    })
+
+    expect(
+      (await request(app).post(`/api/reviews/${review.id}/ask`).set(cookieFor(otherUser)).send({ question: 'hi' }))
+        .status,
+    ).toBe(404)
+    expect((await request(app).post(`/api/reviews/${review.id}/ask`).set(auth).send({ question: '' })).status).toBe(400)
+    expect((await request(app).post(`/api/reviews/${review.id}/ask`).set(auth).send({ question: 'fail' })).status).toBe(
+      502,
+    )
+
+    const noLlmApp = createApp({
+      webhooks,
+      store,
+      auth: authProvider,
+      sessionSecret: SESSION_SECRET,
+      log: silentLogger,
+    })
+    expect(
+      (await request(noLlmApp).post(`/api/reviews/${review.id}/ask`).set(auth).send({ question: 'hi' })).status,
+    ).toBe(503)
+  })
+
+  it('serves AI Studio status, insights, release notes, and workspace chat', async () => {
+    await seed()
+
+    const status = await request(app).get('/api/ai/status').set(auth)
+    expect(status.status).toBe(200)
+    expect(status.body).toMatchObject({ provider: 'gemini', enabled: true })
+
+    const insights = await request(app).post('/api/ai/insights').set(auth).send({})
+    expect(insights.status).toBe(200)
+    expect(insights.body.healthScore).toBeTypeOf('number')
+    expect(insights.body.report).toContain('HOST')
+
+    const notes = await request(app).post('/api/ai/release-notes').set(auth).send({ repo: 'acme/widgets' })
+    expect(notes.status).toBe(200)
+    expect(notes.body.reviewCount).toBe(1)
+
+    const chat = await request(app).post('/api/ai/chat').set(auth).send({ question: 'Which repo is riskiest?' })
+    expect(chat.status).toBe(200)
+    expect(chat.body.answer).toContain('HOST')
+
+    expect((await request(app).post('/api/ai/chat').set(auth).send({ question: '' })).status).toBe(400)
+    expect((await request(app).post('/api/ai/insights').set(cookieFor(otherUser)).send({})).body.healthScore).toBe(100)
+    expect((await request(app).post('/api/ai/release-notes').set(cookieFor(otherUser)).send({})).body.reviewCount).toBe(
+      0,
+    )
   })
 
   it('returns statistics', async () => {

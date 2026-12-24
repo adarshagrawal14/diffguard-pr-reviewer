@@ -1,4 +1,4 @@
-import type { ReviewComment } from '../review/types.js'
+import type { ReviewComment, RiskLevel } from '../review/types.js'
 
 export type ReviewStatus = 'running' | 'completed' | 'skipped' | 'failed'
 
@@ -29,6 +29,9 @@ export interface ReviewRecord extends ReviewKey, ReviewMeta {
   model: string
   inputTokens: number
   outputTokens: number
+  riskLevel?: RiskLevel
+  riskReason?: string
+  highlights?: string[]
   summary?: string
   startedAt: Date
   finishedAt?: Date
@@ -40,6 +43,8 @@ export type ReviewPatch = Partial<Omit<ReviewRecord, 'id' | keyof ReviewKey>>
 export interface ListQuery {
   repo?: string // "owner/name"
   status?: ReviewStatus
+  /** When set, return only reviews where owner or author matches (case-insensitive). */
+  userLogin?: string
   limit: number
   skip: number
 }
@@ -56,7 +61,7 @@ export interface ReviewStore {
   list(query: ListQuery): Promise<{ items: ReviewRecord[]; total: number }>
   get(id: string): Promise<ReviewRecord | null>
   /** Newest first. Used for dashboard statistics. */
-  recent(limit: number): Promise<ReviewRecord[]>
+  recent(limit: number, userLogin?: string): Promise<ReviewRecord[]>
 }
 
 /** A running review older than this is assumed to have died with its process. */

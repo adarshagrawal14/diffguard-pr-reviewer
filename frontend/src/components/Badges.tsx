@@ -1,4 +1,4 @@
-import type { Severity, Status } from '../api'
+import type { RiskLevel, Severity, Status } from '../api'
 
 // Status and severity always pair a color with a glyph and a word, never color alone.
 const STATUS: Record<Status, { glyph: string; label: string; className: string }> = {
@@ -12,6 +12,17 @@ const SEVERITY: Record<Severity, { glyph: string; label: string; className: stri
   critical: { glyph: '▲', label: 'Critical', className: 'critical' },
   warning: { glyph: '◆', label: 'Warning', className: 'warning' },
   suggestion: { glyph: '●', label: 'Suggestion', className: 'neutral' },
+}
+
+const RISK: Record<RiskLevel, { label: string; className: string }> = {
+  low: { label: 'Low risk', className: 'good' },
+  medium: { label: 'Medium risk', className: 'warning' },
+  high: { label: 'High risk', className: 'critical' },
+}
+
+export function RiskBadge({ level }: { level: RiskLevel }) {
+  const r = RISK[level]
+  return <span className={`badge ${r.className}`}>{r.label}</span>
 }
 
 export function StatusBadge({ status }: { status: Status }) {
@@ -32,9 +43,22 @@ export function SeverityBadge({ severity }: { severity: Severity }) {
   )
 }
 
-export function StatTile({ label, value, hint }: { label: string; value: string; hint?: string }) {
+export function StatTile({
+  label,
+  value,
+  hint,
+  alert,
+  hero,
+}: {
+  label: string
+  value: string
+  hint?: string
+  alert?: boolean
+  hero?: boolean
+}) {
+  const cls = hero ? 'hero-tile' : alert ? 'tile alert' : 'tile'
   return (
-    <div className="tile">
+    <div className={cls}>
       <span className="tile-label">{label}</span>
       <span className="tile-value">{value}</span>
       {hint && <span className="tile-hint">{hint}</span>}
@@ -42,7 +66,13 @@ export function StatTile({ label, value, hint }: { label: string; value: string;
   )
 }
 
-export function BarList({ rows, empty }: { rows: { label: string; value: number; hint?: string }[]; empty: string }) {
+export function BarList({
+  rows,
+  empty,
+}: {
+  rows: { label: string; value: number; hint?: string; tone?: 'critical' | 'warning' | 'info' }[]
+  empty: string
+}) {
   const max = Math.max(1, ...rows.map((r) => r.value))
   if (rows.length === 0) return <p className="muted">{empty}</p>
   return (
@@ -53,7 +83,10 @@ export function BarList({ rows, empty }: { rows: { label: string; value: number;
             {r.label}
           </span>
           <span className="barlist-track">
-            <span className="barlist-fill" style={{ width: `${(r.value / max) * 100}%` }} />
+            <span
+              className={r.tone ? `barlist-fill tone-${r.tone}` : 'barlist-fill'}
+              style={{ width: `${(r.value / max) * 100}%` }}
+            />
           </span>
           <span className="barlist-value">
             {r.value}

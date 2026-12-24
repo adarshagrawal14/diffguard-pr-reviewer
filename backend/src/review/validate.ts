@@ -9,6 +9,7 @@ const rawCommentSchema = z.object({
   line: z.number().int().positive(),
   severity: z.enum(['critical', 'warning', 'suggestion']),
   body: z.string().trim().min(1).max(4000),
+  suggestionCode: z.string().trim().min(1).max(2000).optional(),
 })
 
 /** Stable id for a comment, independent of its line number (lines shift between pushes). */

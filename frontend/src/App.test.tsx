@@ -1,76 +1,61 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import App from './App'
-import { authedApi, detail, emptyStats, mockApi, page, summary, stats, TOKEN } from './test/fixtures'
+import { authedApi, detail, emptyStats, mockApi, page, summary, stats, USER } from './test/fixtures'
 
-async function signIn(user: ReturnType<typeof userEvent.setup>, token = TOKEN) {
-  await user.type(screen.getByPlaceholderText('Dashboard token'), token)
-  await user.click(screen.getByRole('button', { name: 'Sign in' }))
-}
+beforeEach(() => {
+  window.history.replaceState(null, '', '/')
+})
 
 describe('sign-in', () => {
-  it('asks for the token first and calls no data endpoint before that', () => {
-    const { fake } = authedApi()
+  it('shows Connect with GitHub when not signed in', async () => {
+    authedApi({ user: null })
     render(<App />)
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled()
-    expect(fake).not.toHaveBeenCalled()
-  })
-
-  it('rejects a wrong token and stays on the sign-in screen', async () => {
-    authedApi()
-    const user = userEvent.setup()
-    render(<App />)
-
-    await signIn(user, 'wrong-token-value-123')
-    expect(await screen.findByText('That token was not accepted.')).toBeInTheDocument()
+    const link = await screen.findByRole('link', { name: 'Connect with GitHub' })
+    expect(link).toHaveAttribute('href', '/api/auth/github/login')
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
-    expect(sessionStorage.getItem('pr-reviewer.token')).toBeNull()
   })
 
-  it('accepts the right token, remembers it for the tab, and shows the overview', async () => {
+  it('shows an error message when GitHub OAuth returns auth_error', async () => {
+    window.history.replaceState(null, '', '/?auth_error=cancelled')
+    authedApi({ user: null })
+    render(<App />)
+    expect(await screen.findByText(/GitHub sign-in was cancelled/)).toBeInTheDocument()
+  })
+
+  it('reports when the server cannot be reached during session check', async () => {
+    mockApi(() => ({ status: 500, body: {} }))
+    render(<App />)
+    expect(await screen.findByText(/Could not reach the server/)).toBeInTheDocument()
+  })
+
+  it('shows the connected GitHub account and signs out cleanly', async () => {
     const { calls } = authedApi()
     const user = userEvent.setup()
     render(<App />)
 
-    await signIn(user)
     expect(await screen.findByRole('heading', { name: 'Reviews per day' })).toBeInTheDocument()
-    expect(sessionStorage.getItem('pr-reviewer.token')).toBe(TOKEN)
-    expect(calls.every((c) => c.auth === `Bearer ${TOKEN}`)).toBe(true)
-  })
+    const profileLink = screen.getByRole('link', { name: `@${USER.login}` })
+    expect(profileLink).toHaveAttribute('href', USER.profileUrl)
 
-  it('skips the sign-in screen when the tab already has a token', async () => {
-    sessionStorage.setItem('pr-reviewer.token', TOKEN)
-    authedApi()
-    render(<App />)
-    expect(await screen.findByRole('heading', { name: 'Reviews per day' })).toBeInTheDocument()
-  })
-
-  it('signs out, and signs out by itself if the server later rejects the token', async () => {
-    sessionStorage.setItem('pr-reviewer.token', TOKEN)
-    authedApi()
-    const user = userEvent.setup()
-    const { unmount } = render(<App />)
-    await screen.findByRole('heading', { name: 'Reviews per day' })
     await user.click(screen.getByRole('button', { name: 'Sign out' }))
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
-    expect(sessionStorage.getItem('pr-reviewer.token')).toBeNull()
-    unmount()
+    expect(await screen.findByRole('link', { name: 'Connect with GitHub' })).toBeInTheDocument()
+    expect(calls.some((c) => c.path === '/api/auth/logout' && c.method === 'POST')).toBe(true)
+  })
 
-    // A token that stops working (e.g. the server was reconfigured).
-    sessionStorage.setItem('pr-reviewer.token', 'stale-token-1234567890')
-    authedApi()
+  it('returns to the sign-in screen if a data call returns 401', async () => {
+    mockApi((url) => {
+      if (url.pathname === '/api/auth/me') return { body: { user: USER } }
+      return { status: 401, body: { error: 'Unauthorized' } }
+    })
     render(<App />)
-    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
-    expect(sessionStorage.getItem('pr-reviewer.token')).toBeNull()
+    expect(await screen.findByRole('link', { name: 'Connect with GitHub' })).toBeInTheDocument()
   })
 })
 
 describe('overview', () => {
-  const signedIn = () => sessionStorage.setItem('pr-reviewer.token', TOKEN)
-
   it('shows the headline numbers and breakdowns', async () => {
-    signedIn()
     authedApi()
     render(<App />)
 
@@ -78,14 +63,12 @@ describe('overview', () => {
     expect(tiles.closest('.tile')).toHaveTextContent('21')
     expect(screen.getByText('Average review time').closest('.tile')).toHaveTextContent('8.4 s')
     expect(screen.getByText('Model tokens').closest('.tile')).toHaveTextContent('56.5K')
-    // Failed reviews get their own tile only when there are some.
     expect(screen.getByText('Failed reviews').closest('.tile')).toHaveTextContent('1')
     expect(screen.getByText('acme/widgets')).toBeInTheDocument()
     expect(screen.getByText('▲ Critical')).toBeInTheDocument()
   })
 
   it('hides the failed tile when nothing failed', async () => {
-    signedIn()
     authedApi({ stats: { ...stats, totals: { ...stats.totals, failed: 0 } } })
     render(<App />)
     await screen.findByText('Comments posted')
@@ -93,28 +76,25 @@ describe('overview', () => {
   })
 
   it('explains what to do when there are no reviews yet', async () => {
-    signedIn()
     authedApi({ stats: emptyStats })
     render(<App />)
     expect(await screen.findByRole('heading', { name: 'No reviews yet' })).toBeInTheDocument()
   })
 
   it('reports a load failure instead of showing a blank page', async () => {
-    signedIn()
-    mockApi(() => ({ status: 500, body: {} }))
+    mockApi((url) => (url.pathname === '/api/auth/me' ? { body: { user: USER } } : { status: 500, body: {} }))
     render(<App />)
     expect(await screen.findByText(/Could not load statistics/)).toBeInTheDocument()
   })
 })
 
 describe('reviews list', () => {
-  const signedIn = () => {
-    sessionStorage.setItem('pr-reviewer.token', TOKEN)
+  const openReviews = () => {
     window.location.hash = '#/reviews'
   }
 
   it('lists reviews with status, counts and a link to the detail page', async () => {
-    signedIn()
+    openReviews()
     authedApi({
       reviews: () =>
         page([
@@ -142,13 +122,12 @@ describe('reviews list', () => {
   })
 
   it('sends filters to the API and returns to page 1', async () => {
-    signedIn()
+    openReviews()
     const { calls } = authedApi({ reviews: () => page([summary()], { total: 40 }) })
     const user = userEvent.setup()
     render(<App />)
     await screen.findByRole('link', { name: 'Add host support' })
 
-    // Go to page 2 first, then filter: the page must reset.
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitFor(() => expect(calls.at(-1)!.search).toContain('page=2'))
 
@@ -166,7 +145,7 @@ describe('reviews list', () => {
   })
 
   it('paginates and disables the buttons at either end', async () => {
-    signedIn()
+    openReviews()
     authedApi({ reviews: (url) => page([summary()], { total: 40, page: Number(url.searchParams.get('page')) }) })
     const user = userEvent.setup()
     render(<App />)
@@ -181,7 +160,7 @@ describe('reviews list', () => {
   })
 
   it('says so when no review matches', async () => {
-    signedIn()
+    openReviews()
     authedApi({ reviews: () => page([]) })
     render(<App />)
     expect(await screen.findByText('No reviews match these filters.')).toBeInTheDocument()
@@ -190,7 +169,6 @@ describe('reviews list', () => {
 
 describe('review detail', () => {
   const open = (id = 'r1') => {
-    sessionStorage.setItem('pr-reviewer.token', TOKEN)
     window.location.hash = `#/reviews/${id}`
   }
 
@@ -205,7 +183,7 @@ describe('review detail', () => {
       'https://github.com/acme/widgets/pull/7',
     )
     expect(screen.getByText('abcdef1')).toBeInTheDocument()
-    expect(screen.getByText('claude-sonnet-5-5')).toBeInTheDocument()
+    expect(screen.getByText('gemini-2.5-flash')).toBeInTheDocument()
 
     const summaryText = screen.getByText(/Reviewed 3 files and left 2 comments/)
     expect(summaryText.textContent).not.toContain('###')
@@ -238,11 +216,52 @@ describe('review detail', () => {
     expect(await screen.findByText(/Could not load this review/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /All reviews/ })).toHaveAttribute('href', '#/reviews')
   })
+
+  it('shows AI risk level, key changes, suggested fix, and answers Ask AI questions', async () => {
+    open()
+    authedApi({ review: detail })
+    const user = userEvent.setup()
+    render(<App />)
+
+    expect(await screen.findAllByText('High risk')).not.toHaveLength(0)
+    expect(screen.getByText('Added host env configuration')).toBeInTheDocument()
+    expect(screen.getByText('const host = process.env.HOST ?? "localhost"')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'What should I fix first?' }))
+    expect(await screen.findByText('Fix the null check on HOST first.')).toBeInTheDocument()
+    expect(screen.getByText('140 tokens')).toBeInTheDocument()
+  })
+})
+
+describe('AI Studio', () => {
+  it('renders telemetry, generates workspace brief and release notes, and answers chat', async () => {
+    window.location.hash = '#/ai'
+    authedApi()
+    const user = userEvent.setup()
+    render(<App />)
+
+    expect(await screen.findByRole('heading', { name: 'AI Studio' })).toBeInTheDocument()
+    expect(await screen.findByText('300K chars')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Generate AI Brief' }))
+    expect(await screen.findByText(/All repositories look healthy/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Generate Release Notes' }))
+    expect(await screen.findByText(/Added host support/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Copy Markdown' }))
+
+    await user.selectOptions(screen.getByLabelText('Repository scope'), 'acme/widgets')
+    await user.click(screen.getByRole('button', { name: 'Which repo has the highest risk?' }))
+    expect(await screen.findByText('acme/widgets has the highest risk concentration.')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Ask workspace AI question'), 'Any criticals?')
+    await user.click(screen.getByRole('button', { name: 'Ask' }))
+    expect(await screen.findAllByText('acme/widgets has the highest risk concentration.')).toHaveLength(2)
+  })
 })
 
 describe('theme', () => {
   it('cycles system, light, dark and remembers the choice', async () => {
-    sessionStorage.setItem('pr-reviewer.token', TOKEN)
     authedApi()
     const user = userEvent.setup()
     render(<App />)

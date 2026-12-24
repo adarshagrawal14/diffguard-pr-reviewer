@@ -13,6 +13,9 @@ export interface Stats {
     avgDurationMs: number
   }
   bySeverity: { critical: number; warning: number; suggestion: number }
+  byRisk: { low: number; medium: number; high: number }
+  /** 0-100 composite score reflecting review success and defect severity. */
+  healthScore: number
   /** Oldest first, one entry per day including days with no activity. */
   byDay: { date: string; reviews: number; comments: number }[]
   byRepo: { repo: string; reviews: number; comments: number }[]
@@ -22,6 +25,26 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 function dayKey(d: Date): string {
   return d.toISOString().slice(0, 10)
+}
+
+function inferRisk(r: ReviewRecord): 'low' | 'medium' | 'high' | null {
+  if (r.status !== 'completed') return null
+  if (r.riskLevel) return r.riskLevel
+  if (r.comments.some((c) => c.severity === 'critical')) return 'high'
+  if (r.comments.some((c) => c.severity === 'warning')) return 'medium'
+  return 'low'
+}
+
+export function computeHealthScore(
+  totals: Pick<Stats['totals'], 'completed' | 'failed'>,
+  bySeverity: Stats['bySeverity'],
+  byRisk: Stats['byRisk'],
+): number {
+  const active = totals.completed + totals.failed
+  if (active === 0) return 100
+  const penalty =
+    (totals.failed * 12 + bySeverity.critical * 8 + bySeverity.warning * 2.5 + byRisk.high * 6) / Math.max(active, 1)
+  return Math.max(12, Math.min(100, Math.round(100 - penalty * 2.5)))
 }
 
 export function computeStats(reviews: ReviewRecord[], now: Date = new Date(), days = 14): Stats {
@@ -37,6 +60,7 @@ export function computeStats(reviews: ReviewRecord[], now: Date = new Date(), da
     avgDurationMs: 0,
   }
   const bySeverity = { critical: 0, warning: 0, suggestion: 0 }
+  const byRisk = { low: 0, medium: 0, high: 0 }
   const repos = new Map<string, { reviews: number; comments: number }>()
   const daily = new Map<string, { reviews: number; comments: number }>()
   for (let i = days - 1; i >= 0; i--) {
@@ -55,6 +79,9 @@ export function computeStats(reviews: ReviewRecord[], now: Date = new Date(), da
     totals.inputTokens += r.inputTokens
     totals.outputTokens += r.outputTokens
     for (const c of r.comments) bySeverity[c.severity]++
+
+    const risk = inferRisk(r)
+    if (risk) byRisk[risk]++
 
     if (r.status === 'completed' && r.durationMs !== undefined) {
       durationSum += r.durationMs
@@ -78,6 +105,8 @@ export function computeStats(reviews: ReviewRecord[], now: Date = new Date(), da
   return {
     totals,
     bySeverity,
+    byRisk,
+    healthScore: computeHealthScore(totals, bySeverity, byRisk),
     byDay: [...daily.entries()].map(([date, v]) => ({ date, ...v })),
     byRepo: [...repos.entries()]
       .map(([repo, v]) => ({ repo, ...v }))

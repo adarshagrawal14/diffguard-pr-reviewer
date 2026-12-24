@@ -6,7 +6,7 @@ import { parseDiff } from './diff.js'
 import { filterFiles } from './filter.js'
 import { buildPrompt } from './prompt.js'
 import { CONFIG_PATH, parseRepoConfig, type RepoConfig } from './repoConfig.js'
-import type { LlmReviewer, LlmUsage, ReviewComment } from './types.js'
+import { RISK_RANK, type LlmReviewer, type LlmUsage, type ReviewComment, type RiskLevel } from './types.js'
 import { validateComments, type ValidationResult } from './validate.js'
 
 export interface PullRequestRef {
@@ -97,7 +97,7 @@ export async function reviewPullRequest(pr: PullRequestRef, deps: ReviewDeps): P
     )
     const alreadyPosted = await store.postedFingerprints(pr.owner, pr.repo, pr.number)
 
-    const { raw, usage, failedChunks } = await runChunks(
+    const { raw, usage, failedChunks, riskLevel, riskReason, highlights } = await runChunks(
       chunks.map((c) => c.text),
       pr,
       config,
@@ -106,6 +106,7 @@ export async function reviewPullRequest(pr: PullRequestRef, deps: ReviewDeps): P
     if (failedChunks === chunks.length) throw new Error('every model call failed')
 
     const validation = validateComments(raw, reviewable, config, alreadyPosted)
+    const derivedRisk = riskLevel ?? inferRiskLevel(validation.comments)
     const summary = buildSummary({
       files: reviewable.length,
       skippedFiles: skipped.length,
@@ -113,6 +114,9 @@ export async function reviewPullRequest(pr: PullRequestRef, deps: ReviewDeps): P
       droppedChunks,
       failedChunks,
       validation,
+      riskLevel: derivedRisk,
+      riskReason,
+      highlights,
       configWarning: warning,
     })
 
@@ -131,6 +135,9 @@ export async function reviewPullRequest(pr: PullRequestRef, deps: ReviewDeps): P
       model: deps.llm.model,
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,
+      riskLevel: derivedRisk,
+      riskReason,
+      highlights,
       summary,
     })
   } catch (e) {
@@ -140,10 +147,19 @@ export async function reviewPullRequest(pr: PullRequestRef, deps: ReviewDeps): P
   }
 }
 
+function inferRiskLevel(comments: ReviewComment[]): RiskLevel {
+  if (comments.some((c) => c.severity === 'critical')) return 'high'
+  if (comments.some((c) => c.severity === 'warning')) return 'medium'
+  return 'low'
+}
+
 async function runChunks(chunkTexts: string[], pr: PullRequestRef, config: RepoConfig, deps: ReviewDeps) {
   const ctx = { title: pr.title, description: pr.body, config }
   const raw: unknown[] = []
+  const highlights: string[] = []
   const usage: LlmUsage = { inputTokens: 0, outputTokens: 0 }
+  let riskLevel: RiskLevel | undefined
+  let riskReason: string | undefined
   let failedChunks = 0
   let next = 0
 
@@ -155,6 +171,17 @@ async function runChunks(chunkTexts: string[], pr: PullRequestRef, config: RepoC
         raw.push(...out.comments)
         usage.inputTokens += out.usage.inputTokens
         usage.outputTokens += out.usage.outputTokens
+        if (out.riskLevel && (!riskLevel || RISK_RANK[out.riskLevel] > RISK_RANK[riskLevel])) {
+          riskLevel = out.riskLevel
+          riskReason = out.riskReason
+        } else if (!riskReason && out.riskReason) {
+          riskReason = out.riskReason
+        }
+        if (out.highlights) {
+          for (const h of out.highlights) {
+            if (highlights.length < 6 && !highlights.includes(h)) highlights.push(h)
+          }
+        }
       } catch (e) {
         failedChunks++
         deps.log.warn('model call failed for a chunk', {
@@ -166,11 +193,20 @@ async function runChunks(chunkTexts: string[], pr: PullRequestRef, config: RepoC
   }
   const workers = Math.min(deps.chunkConcurrency ?? DEFAULT_CHUNK_CONCURRENCY, chunkTexts.length)
   await Promise.all(Array.from({ length: workers }, worker))
-  return { raw, usage, failedChunks }
+  return {
+    raw,
+    usage,
+    failedChunks,
+    riskLevel,
+    riskReason,
+    highlights: highlights.length > 0 ? highlights : undefined,
+  }
 }
 
 function formatComment(c: ReviewComment): string {
-  return `**${SEVERITY_LABEL[c.severity]}**\n\n${c.body}`
+  const base = `**${SEVERITY_LABEL[c.severity]}**\n\n${c.body}`
+  if (!c.suggestionCode) return base
+  return `${base}\n\n\`\`\`suggestion\n${c.suggestionCode}\n\`\`\``
 }
 
 async function postReview(pr: PullRequestRef, comments: ReviewComment[], summary: string, deps: ReviewDeps) {
@@ -197,11 +233,15 @@ function buildSummary(info: {
   droppedChunks: number
   failedChunks: number
   validation: ValidationResult
+  riskLevel: RiskLevel
+  riskReason?: string
+  highlights?: string[]
   configWarning?: string
 }): string {
   const counts = { critical: 0, warning: 0, suggestion: 0 }
   for (const c of info.validation.comments) counts[c.severity]++
   const total = info.validation.comments.length
+  const riskLabel = info.riskLevel.toUpperCase()
 
   const lines = [
     '### 🤖 Automated review',
@@ -209,7 +249,11 @@ function buildSummary(info: {
       ? `Reviewed ${info.files} file${info.files === 1 ? '' : 's'}: nothing to report.`
       : `Reviewed ${info.files} file${info.files === 1 ? '' : 's'} and left ${total} comment${total === 1 ? '' : 's'}: ` +
         `${counts.critical} critical, ${counts.warning} warnings, ${counts.suggestion} suggestions.`,
+    `**Risk level:** ${riskLabel}${info.riskReason ? ` — ${info.riskReason}` : ''}`,
   ]
+  if (info.highlights && info.highlights.length > 0) {
+    lines.push('', '**Key changes**', ...info.highlights.map((h) => `- ${h}`))
+  }
   const notes: string[] = []
   if (info.skippedFiles > 0) notes.push(`${info.skippedFiles} file(s) skipped (lockfiles, binaries, ignored paths).`)
   if (info.droppedChunks > 0) notes.push(`This pull request is large; ${info.droppedChunks} part(s) were not reviewed.`)

@@ -88,5 +88,31 @@ export function storeContract(
       expect(await store.get('does-not-exist')).toBeNull()
       expect((await store.recent(1000)).length).toBeGreaterThanOrEqual(2)
     })
+
+    it('scopes list and recent results to a user account (owner or author)', async () => {
+      const store = await makeStore()
+      const alice = `alice-${randomUUID()}`
+      const bob = `bob-${randomUUID()}`
+      const owned = (await store.claim(
+        { owner: alice, repo: 'app', prNumber: 1, headSha: 'a1' },
+        { prTitle: 'Owned PR', prUrl: 'https://example.test/1', author: 'someone-else' },
+      ))!
+      const authored = (await store.claim(
+        { owner: bob, repo: 'lib', prNumber: 2, headSha: 'b1' },
+        { prTitle: 'Authored PR', prUrl: 'https://example.test/2', author: alice.toUpperCase() },
+      ))!
+      const other = (await store.claim(
+        { owner: bob, repo: 'secret', prNumber: 3, headSha: 'c1' },
+        { prTitle: 'Bob private PR', prUrl: 'https://example.test/3', author: bob },
+      ))!
+
+      const aliceList = await store.list({ userLogin: alice, limit: 10, skip: 0 })
+      expect(aliceList.total).toBe(2)
+      expect(new Set(aliceList.items.map((r) => r.id))).toEqual(new Set([owned.id, authored.id]))
+      expect(aliceList.items.map((r) => r.id)).not.toContain(other.id)
+
+      const aliceRecent = await store.recent(100, alice)
+      expect(new Set(aliceRecent.map((r) => r.id))).toEqual(new Set([owned.id, authored.id]))
+    })
   })
 }

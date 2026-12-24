@@ -65,8 +65,12 @@ export class MemoryReviewStore implements ReviewStore {
   }
 
   async list(query: ListQuery): Promise<{ items: ReviewRecord[]; total: number }> {
+    const login = query.userLogin?.toLowerCase()
     const matching = this.sorted().filter(
-      (r) => (!query.repo || `${r.owner}/${r.repo}` === query.repo) && (!query.status || r.status === query.status),
+      (r) =>
+        (!login || r.owner.toLowerCase() === login || r.author.toLowerCase() === login) &&
+        (!query.repo || `${r.owner}/${r.repo}` === query.repo) &&
+        (!query.status || r.status === query.status),
     )
     return {
       items: matching.slice(query.skip, query.skip + query.limit).map((r) => ({ ...r })),
@@ -79,8 +83,10 @@ export class MemoryReviewStore implements ReviewStore {
     return record ? { ...record } : null
   }
 
-  async recent(limit: number): Promise<ReviewRecord[]> {
+  async recent(limit: number, userLogin?: string): Promise<ReviewRecord[]> {
+    const login = userLogin?.toLowerCase()
     return this.sorted()
+      .filter((r) => !login || r.owner.toLowerCase() === login || r.author.toLowerCase() === login)
       .slice(0, limit)
       .map((r) => ({ ...r }))
   }

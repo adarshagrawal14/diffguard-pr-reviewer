@@ -1,10 +1,17 @@
 export type Severity = 'critical' | 'warning' | 'suggestion'
+export type RiskLevel = 'low' | 'medium' | 'high'
 
 /** Higher number = more important. */
 export const SEVERITY_RANK: Record<Severity, number> = {
   suggestion: 1,
   warning: 2,
   critical: 3,
+}
+
+export const RISK_RANK: Record<RiskLevel, number> = {
+  low: 1,
+  medium: 2,
+  high: 3,
 }
 
 export interface DiffLine {
@@ -31,6 +38,8 @@ export interface RawComment {
   line: number
   severity: Severity
   body: string
+  /** Optional replacement snippet for that line, posted as a GitHub suggestion block. */
+  suggestionCode?: string
 }
 
 export interface ReviewComment extends RawComment {
@@ -49,6 +58,24 @@ export interface LlmReviewInput {
 
 export interface LlmReviewOutput {
   comments: unknown[]
+  riskLevel?: RiskLevel
+  riskReason?: string
+  highlights?: string[]
+  usage: LlmUsage
+}
+
+export interface LlmChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface LlmChatInput {
+  system: string
+  messages: LlmChatMessage[]
+}
+
+export interface LlmChatOutput {
+  answer: string
   usage: LlmUsage
 }
 
@@ -56,4 +83,6 @@ export interface LlmReviewOutput {
 export interface LlmReviewer {
   readonly model: string
   review(input: LlmReviewInput): Promise<LlmReviewOutput>
+  /** Optional interactive Q&A capability for the dashboard's "Ask AI" panel. */
+  ask?(input: LlmChatInput): Promise<LlmChatOutput>
 }

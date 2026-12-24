@@ -90,6 +90,12 @@ export function DailyChart({ days }: { days: Day[] }) {
             role="img"
             aria-label={`Bar chart of reviews per day, ${total} in total over ${days.length} days. A table view is available.`}
           >
+            <defs>
+              <linearGradient id="bar-gradient" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--series-1-end)" />
+                <stop offset="100%" stopColor="var(--series-1)" />
+              </linearGradient>
+            </defs>
             {ticks(max).map((t) => (
               <g key={t}>
                 <line

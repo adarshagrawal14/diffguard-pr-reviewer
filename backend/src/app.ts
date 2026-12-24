@@ -1,14 +1,19 @@
 import express, { type NextFunction, type Request, type Response } from 'express'
 import type { Webhooks } from '@octokit/webhooks'
-import { apiRouter } from './api/router.js'
+import { apiRouter, type AiMeta } from './api/router.js'
+import type { AuthProvider } from './auth/github.js'
 import type { Logger } from './log.js'
+import type { LlmReviewer } from './review/types.js'
 import type { ReviewStore } from './store/types.js'
 
 export interface AppDeps {
   webhooks: Webhooks
   store: ReviewStore
-  dashboardToken: string
+  auth: AuthProvider
+  sessionSecret: string
   log: Logger
+  llm?: LlmReviewer
+  aiMeta?: AiMeta
 }
 
 export function createApp(deps: AppDeps) {
@@ -48,7 +53,18 @@ export function createApp(deps: AppDeps) {
     res.status(202).json({ ok: true })
   })
 
-  app.use('/api', express.json(), apiRouter(deps.store, deps.dashboardToken))
+  app.use(
+    '/api',
+    express.json(),
+    apiRouter({
+      store: deps.store,
+      auth: deps.auth,
+      sessionSecret: deps.sessionSecret,
+      log: deps.log,
+      llm: deps.llm,
+      aiMeta: deps.aiMeta,
+    }),
+  )
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     deps.log.error('request failed', { error: err instanceof Error ? err.message : String(err) })

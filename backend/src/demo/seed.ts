@@ -19,6 +19,17 @@ const TITLES = [
 ]
 const FILES = ['src/app.ts', 'src/cache.ts', 'lib/auth.ts']
 const SEVERITIES: Severity[] = ['critical', 'warning', 'suggestion']
+const SUGGESTIONS = [
+  'const rows = await db.query("SELECT * FROM users WHERE id = $1", [userId])',
+  'await sendWebhook(payload)',
+  'const token = extractToken(req)\nreturn verifyToken(token)',
+  'if (!user) return res.status(401).json({ error: "Session expired" })',
+]
+const HIGHLIGHTS = [
+  'Updated request validation and error paths',
+  'Refactored session lookup helper for readability',
+  'Adjusted retry handling for downstream calls',
+]
 const BODIES = [
   'This query is built from user input without escaping; use a parameterised query.',
   'The promise is not awaited, so errors are swallowed and the response is sent early.',
@@ -60,10 +71,27 @@ export async function seedDemoStore(store: ReviewStore, now: Date = new Date()):
               line: 10 + c * 7,
               severity: SEVERITIES[(n + c) % SEVERITIES.length]!,
               body: BODIES[(n + c) % BODIES.length]!,
+              suggestionCode: c === 0 ? SUGGESTIONS[(n + c) % SUGGESTIONS.length] : undefined,
               fingerprint: `demo-${n}-${c}`,
             }))
           : []
       const filesReviewed = status === 'completed' ? 2 + (n % 5) : 0
+      const riskLevel =
+        status !== 'completed'
+          ? undefined
+          : comments.some((c) => c.severity === 'critical')
+            ? 'high'
+            : comments.some((c) => c.severity === 'warning')
+              ? 'medium'
+              : 'low'
+      const riskReason =
+        riskLevel === 'high'
+          ? 'Contains a critical defect that could break runtime behaviour or security.'
+          : riskLevel === 'medium'
+            ? 'Includes potential edge-case bugs worth checking before merge.'
+            : riskLevel === 'low'
+              ? 'Small, low-risk change with no critical findings.'
+              : undefined
 
       await store.update(record.id, {
         status,
@@ -78,6 +106,9 @@ export async function seedDemoStore(store: ReviewStore, now: Date = new Date()):
         inputTokens: 4000 + n * 350,
         outputTokens: 300 + n * 40,
         comments,
+        riskLevel,
+        riskReason,
+        highlights: status === 'completed' ? HIGHLIGHTS.slice(0, 2 + (n % 2)) : undefined,
         skipReason: status === 'skipped' ? 'draft pull request' : undefined,
         error: status === 'failed' ? 'every model call failed' : undefined,
         summary:

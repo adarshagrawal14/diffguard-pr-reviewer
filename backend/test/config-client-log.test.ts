@@ -9,7 +9,9 @@ const validEnv = {
   GITHUB_PRIVATE_KEY: '-----BEGIN KEY-----\\nabc\\n-----END KEY-----',
   GITHUB_WEBHOOK_SECRET: 'a-long-enough-secret',
   GEMINI_API_KEY: 'gemini-test-key',
-  DASHBOARD_TOKEN: 'dashboard-token-1234',
+  GITHUB_CLIENT_ID: 'Iv1.testclient',
+  GITHUB_CLIENT_SECRET: 'client-secret-value',
+  SESSION_SECRET: 'session-secret-1234',
 }
 
 describe('loadConfig', () => {
@@ -19,6 +21,7 @@ describe('loadConfig', () => {
       PORT: 3001,
       MONGO_URI: 'mongodb://localhost:27017/pr-reviewer',
       GEMINI_MODEL: 'gemini-2.5-flash',
+      APP_URL: 'http://localhost:5173',
       MAX_DIFF_CHARS: 300_000,
       REVIEW_CONCURRENCY: 2,
     })
@@ -35,13 +38,14 @@ describe('loadConfig', () => {
 
   it('lists every missing or invalid setting in one error', () => {
     expect(() => loadConfig({})).toThrowError(
-      /GITHUB_APP_ID[\s\S]*GITHUB_PRIVATE_KEY[\s\S]*GEMINI_API_KEY[\s\S]*DASHBOARD_TOKEN/,
+      /GITHUB_APP_ID[\s\S]*GITHUB_PRIVATE_KEY[\s\S]*GEMINI_API_KEY[\s\S]*GITHUB_CLIENT_ID[\s\S]*GITHUB_CLIENT_SECRET[\s\S]*SESSION_SECRET/,
     )
   })
 
   it('rejects weak secrets and nonsense values', () => {
-    expect(() => loadConfig({ ...validEnv, DASHBOARD_TOKEN: 'short' })).toThrowError(/DASHBOARD_TOKEN/)
+    expect(() => loadConfig({ ...validEnv, SESSION_SECRET: 'short' })).toThrowError(/SESSION_SECRET/)
     expect(() => loadConfig({ ...validEnv, GITHUB_WEBHOOK_SECRET: 'short' })).toThrowError(/GITHUB_WEBHOOK_SECRET/)
+    expect(() => loadConfig({ ...validEnv, APP_URL: 'not-a-url' })).toThrowError(/APP_URL/)
     expect(() => loadConfig({ ...validEnv, PORT: 'abc' })).toThrowError(/PORT/)
     expect(() => loadConfig({ ...validEnv, REVIEW_CONCURRENCY: '0' })).toThrowError(/REVIEW_CONCURRENCY/)
   })

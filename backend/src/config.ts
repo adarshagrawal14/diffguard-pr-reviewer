@@ -9,8 +9,13 @@ const schema = z.object({
   GITHUB_WEBHOOK_SECRET: z.string().min(8),
   GEMINI_API_KEY: z.string().min(1),
   GEMINI_MODEL: z.string().min(1).default('gemini-2.5-flash'),
-  // Protects the dashboard API. Send as "Authorization: Bearer <token>".
-  DASHBOARD_TOKEN: z.string().min(16),
+  // GitHub OAuth credentials from the same GitHub App settings page.
+  GITHUB_CLIENT_ID: z.string().min(1),
+  GITHUB_CLIENT_SECRET: z.string().min(1),
+  // Public URL where users open the dashboard (used for OAuth callback redirect).
+  APP_URL: z.string().url().default('http://localhost:5173'),
+  // Signs the HttpOnly dashboard session cookie.
+  SESSION_SECRET: z.string().min(16),
   // Upper bound on the diff text sent to the model per PR.
   MAX_DIFF_CHARS: z.coerce.number().int().positive().default(300_000),
   // How many PRs are reviewed at the same time.

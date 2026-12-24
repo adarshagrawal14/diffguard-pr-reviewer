@@ -2,6 +2,7 @@ import { Webhooks } from '@octokit/webhooks'
 import mongoose from 'mongoose'
 import { App } from 'octokit'
 import { createApp } from './app.js'
+import { GitHubOAuth } from './auth/github.js'
 import { loadConfig } from './config.js'
 import { githubClient } from './github/client.js'
 import { registerHandlers } from './github/webhooks.js'
@@ -25,10 +26,12 @@ async function main() {
   const queue = new JobQueue(config.REVIEW_CONCURRENCY, log)
   const store = new MongoReviewStore()
 
+  const llm = new GeminiReviewer(config.GEMINI_API_KEY, config.GEMINI_MODEL)
+
   registerHandlers(webhooks, {
     getGitHub: async (installationId) => githubClient(await githubApp.getInstallationOctokit(installationId)),
     review: {
-      llm: new GeminiReviewer(config.GEMINI_API_KEY, config.GEMINI_MODEL),
+      llm,
       store,
       log,
       maxDiffChars: config.MAX_DIFF_CHARS,
@@ -40,7 +43,24 @@ async function main() {
     requireLabel: config.REQUIRE_LABEL,
   })
 
-  const app = createApp({ webhooks, store, dashboardToken: config.DASHBOARD_TOKEN, log })
+  const auth = new GitHubOAuth({
+    clientId: config.GITHUB_CLIENT_ID,
+    clientSecret: config.GITHUB_CLIENT_SECRET,
+    appUrl: config.APP_URL,
+  })
+  const app = createApp({
+    webhooks,
+    store,
+    auth,
+    sessionSecret: config.SESSION_SECRET,
+    log,
+    llm,
+    aiMeta: {
+      provider: 'gemini',
+      maxDiffChars: config.MAX_DIFF_CHARS,
+      reviewConcurrency: config.REVIEW_CONCURRENCY,
+    },
+  })
   const server = app.listen(config.PORT, () => log.info('listening', { port: config.PORT }))
 
   const shutdown = async (signal: string) => {
