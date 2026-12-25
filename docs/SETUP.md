@@ -1,6 +1,6 @@
 # Setup walkthrough
 
-This guide takes you from a local checkout to live GitHub OAuth sign-in and automated Gemini pull request reviews.
+This guide takes you from a local checkout to live GitHub OAuth sign-in and automated Gemini pull request reviews. For architecture diagrams and system design details, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 > **Just want to explore?** Run `npm run install:all`, then `npm run demo` (terminal 1) and `npm run dev:frontend` (terminal 2). Open `http://localhost:5173` — demo mode opens straight into the dashboard as `@adarsh` with 40 fake reviews and mock AI features (no login, accounts, or database required).
 
@@ -158,18 +158,23 @@ The repository includes a single-origin [Dockerfile](../Dockerfile) (builds both
 1. **`ai-pr-reviewer-demo`** — runs `node dist/demo.js` (no login, no MongoDB, no API keys needed).
 2. **`ai-pr-reviewer`** — runs `node dist/index.js` (full GitHub OAuth, webhooks, Gemini API, and MongoDB Atlas).
 
-### Deploy on Render (recommended)
+### Live deployment links (Render Free Tier)
+
+- **Full App:** https://ai-pr-reviewer-czqw.onrender.com
+- **Demo App (no login):** https://ai-pr-reviewer-demo-9s08.onrender.com
+
+### Deploy on Render (100% free — `plan: free`)
 
 1. Push your repository to GitHub (make sure `.env` is **not** committed).
-2. In [Render](https://render.com/), click **New → Blueprint** and select your repo — Render reads [render.yaml](../render.yaml) automatically.
-3. For **`ai-pr-reviewer-demo`**: set `APP_URL` to the assigned `https://ai-pr-reviewer-demo.onrender.com` URL (or leave default for quick startup).
-4. For **`ai-pr-reviewer`**: paste the values from your local `.env` (`MONGO_URI`, `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GEMINI_API_KEY`, and `APP_URL=https://<your-full-app>.onrender.com`). `SESSION_SECRET` is auto-generated.
+2. In [Render](https://render.com/), click **New → Blueprint** and select your repo — Render reads [render.yaml](../render.yaml) automatically and provisions both services with **`plan: free`**.
+3. For **`ai-pr-reviewer-demo`**: set `APP_URL` to its generated `https://...onrender.com` URL (e.g. `https://ai-pr-reviewer-demo-9s08.onrender.com`).
+4. For **`ai-pr-reviewer`**: paste the values from your local `.env` (`MONGO_URI`, `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY` without outer quotes, `GITHUB_WEBHOOK_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GEMINI_API_KEY`, and `APP_URL=https://ai-pr-reviewer-czqw.onrender.com`). `SESSION_SECRET` is auto-generated.
 5. Update your **GitHub App settings** with your live full-app URL:
    - **Callback URL**: `https://<your-full-app>.onrender.com/api/auth/github/callback`
    - **Webhook URL**: `https://<your-full-app>.onrender.com/webhook`
 6. Make sure MongoDB Atlas **Network Access** allows connections (`0.0.0.0/0` is simplest for cloud hosts with dynamic outbound IPs).
 
-*(Note: on Render's free tier, idle services sleep and wake on first visit; demo data resets whenever the demo container restarts. You can also deploy the same root `Dockerfile` on Railway or Fly.io by setting the start command to `node dist/demo.js` for Demo and `node dist/index.js` for Full.)*
+*(Note: on Render's free tier, idle services sleep after ~15 minutes and wake on first visit; demo data resets whenever the demo container restarts. You can also deploy the same root `Dockerfile` on Railway or Fly.io by setting the start command to `node dist/demo.js` for Demo and `node dist/index.js` for Full.)*
 
 ## 8. Verify everything works
 

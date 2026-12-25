@@ -4,9 +4,16 @@ An AI-powered GitHub App and developer workspace for automated pull request code
 
 Sign in with **GitHub OAuth** to access a private, per-account dashboard featuring **Overview analytics**, **Reviews history**, **AI Studio**, and **AI Review Lab**.
 
+## Live links
+
+- **Full app (GitHub OAuth + Gemini + MongoDB Atlas):** https://ai-pr-reviewer-czqw.onrender.com
+- **Live Demo (no login, no setup required):** https://ai-pr-reviewer-demo-9s08.onrender.com
+
+*(Hosted on Render's free tier — first visit after ~15 minutes idle may take ~30–50 seconds to wake up.)*
+
 **Stack:** Node 22 + TypeScript (Express, Octokit, Mongoose) · Google Gemini API (native `fetch`, zero extra SDK deps) · GitHub OAuth · MongoDB / Atlas · React + TypeScript (Vite, hash-routed SPA) · Docker Compose
 
-New here? Follow the [setup walkthrough](docs/SETUP.md), which covers demo mode, MongoDB Atlas, GitHub App + OAuth setup, Gemini API keys, cost controls, and your first review.
+New here? Follow the [setup walkthrough](docs/SETUP.md) to run locally or deploy on Render. For diagrams, data model, security boundaries, and AI engine internals, read the [System Design & Architecture](docs/ARCHITECTURE.md) doc.
 
 ## Try it in 2 minutes (Demo Mode, no accounts needed)
 
@@ -151,6 +158,9 @@ frontend/
   src/components/       Badges (Status, Severity, Risk), StatTile, BarList, DailyChart
   src/api.ts            Same-origin API client
   src/styles.css        Emerald-slate light/dark design system
-docs/SETUP.md           Complete local & cloud setup walkthrough
-docker-compose.yml      mongo + backend + frontend
+docs/ARCHITECTURE.md   System design, diagrams, data model, security & deployment topology
+docs/SETUP.md           Local, MongoDB Atlas, GitHub App + OAuth, Gemini & Render setup
+Dockerfile              Single-origin production build (serves frontend + backend)
+render.yaml             Render Blueprint deploying Demo and Full free-tier services
+docker-compose.yml      Local multi-container mongo + backend + frontend
 ```

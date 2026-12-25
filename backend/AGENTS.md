@@ -11,7 +11,8 @@ Applies to `backend/`. Root `AGENTS.md` rules also apply.
 - `src/api/` dashboard & AI REST API (`router.ts`, `stats.ts`)
 - `src/queue.ts` review job queue
 - `src/config.ts` env var validation via Zod
-- `src/demo/` & `src/demo.ts` deterministic fake data, auto-login demo user, and mock AI responses for `npm run demo`
+- `src/demo/` & `src/demo.ts` deterministic fake data, login-free demo mode (`auth.demoUser`), and mock AI responses for `npm run demo` / `npm run start:demo`
+- `src/app.ts` optional `staticDir` (`STATIC_DIR`) serves the built frontend SPA in single-origin production deploys
 
 ## Commands (from `backend/`)
 

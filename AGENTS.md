@@ -17,7 +17,10 @@ AI pull-request reviewer and developer workspace powered by **Google Gemini** (`
   - `src/demo/` + `npm run demo` run without real GitHub, Gemini, or MongoDB
 - `frontend/` React + Vite dashboard (hash routing, emerald-slate light/dark themes)
   - `src/pages/` `Overview`, `Reviews`, `ReviewDetail`, `AiStudio`, `AiLab`
-- `docs/SETUP.md` full local, MongoDB Atlas, GitHub App + OAuth, and Gemini setup
+- `docs/ARCHITECTURE.md` full system design, Mermaid diagrams, data model, security & deployment topology
+- `docs/SETUP.md` full local, MongoDB Atlas, GitHub App + OAuth, Gemini & Render setup
+- `Dockerfile` + `render.yaml` single-origin production image and dual free-tier Render Blueprint (Demo + Full)
+- **Live Deployments (Render free tier)**: Full app at `https://ai-pr-reviewer-czqw.onrender.com`, Demo at `https://ai-pr-reviewer-demo-9s08.onrender.com`.
 - Root `package.json` holds shared tooling (ESLint, Prettier, Husky, commitlint) and shortcut scripts
 
 ## Commands (run from repo root)
