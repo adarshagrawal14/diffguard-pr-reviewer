@@ -1,6 +1,6 @@
-# System Design & Architecture — AI PR - REVIEWER
+# System Design & Architecture — DiffGuard
 
-This document describes the end-to-end architecture, data flows, AI pipelines, security boundaries, data model, and deployment topology of **AI PR - REVIEWER**.
+This document describes the end-to-end architecture, data flows, AI pipelines, security boundaries, data model, and deployment topology of **DiffGuard – AI-Powered GitHub Pull Request Reviewer**.
 
 ## 1. High-Level Architecture
 

@@ -1,4 +1,4 @@
-# AI PR - REVIEWER
+# DiffGuard – AI-Powered GitHub Pull Request Reviewer
 
 An AI-powered GitHub App and developer workspace for automated pull request code reviews, built with **Google Gemini** (`gemini-2.5-flash` by default). When a pull request is opened or updated, it reads the diff, asks Gemini for structured findings, validates every finding against the real diff, and posts **inline review comments** with one-click code suggestions on the exact lines.
 
