@@ -6,6 +6,7 @@ services:
   - type: web
     name: ai-pr-reviewer-demo
     runtime: docker
+    plan: free
     dockerfilePath: ./Dockerfile
     dockerCommand: node dist/demo.js
     healthCheckPath: /health
@@ -20,6 +21,7 @@ services:
   - type: web
     name: ai-pr-reviewer
     runtime: docker
+    plan: free
     dockerfilePath: ./Dockerfile
     dockerCommand: node dist/index.js
     healthCheckPath: /health
