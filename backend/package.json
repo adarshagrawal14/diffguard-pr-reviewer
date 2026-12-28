@@ -17,7 +17,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.129.0",
+    "@anthropic-ai/sdk": "^1.23.0",
     "@octokit/webhooks": "^14.2.0",
     "express": "^5.2.1",
     "minimatch": "^10.2.6",
